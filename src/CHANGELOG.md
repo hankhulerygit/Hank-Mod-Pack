@@ -1,5 +1,255 @@
 # Hank Mod Pack changelog
 
+## 1.9.81
+- The small corner windows (the "L3 R3 guide" hint and the FX timeline hint) are bigger, and the FX hint is wider so nothing is cut.
+
+## 1.9.80
+- FX timeline pad focus: Square adds an effect keyframe at the playhead (empty, stays on the timeline: Cross opens it, Triangle deletes it) instead of opening the effects window.
+
+## 1.9.79
+- Effects window: in the Weather / Lights sub tab list, Square now adds the keyframe for the highlighted sub tab only (it used to add the whole tab). On the tab header nothing is added.
+- FX timeline pad focus: the game's own replay buttons are now muted too, so Triangle deletes the selected effect without opening the game's camera settings (and Square no longer adds a game keyframe).
+
+## 1.9.78
+- Effects window: each sub tab of Weather (Time, Sun, Moon, Clouds, Snowfall, Fog, Powder) and of Lights (each lamp, Free Light, Drone Light) now has its own keyframe. Add keyframe (Square), Delete (Triangle), Copy / Paste / Duplicate and the KEY badge only touch the sub tab that is open, instead of switching everything on at once.
+
+## 1.9.77
+- FX timeline: one picture per effect, stacked above each keyframe (Weather on top, the last tab of the window next to the track): Weather = cloud and sun, its sub tabs have their own (clock, sun, moon, cloud, snowflake, fog, powder), Camera Shake = ripples, Follow cam = camera, POV = eye, Lights = the bulb (one colour per light), the other tabs a coloured circle. A tab without values shows nothing.
+- With the pad on the FX timeline (L1 + R1): D-pad up / down goes up through the effects of the keyframe under the playhead (and back down to the track); Cross opens the effects window on that effect; Cross held + left / right moves only that effect (it joins the keyframe at the new frame or makes one), or the whole keyframe when you are on the track; Triangle deletes the selected effect (or the keyframe on the track).
+
+## 1.9.76
+- FX timeline: the light bulbs are bigger and hang above the bar (also for keyframes with only lights); the clickable area covers them.
+
+## 1.9.75
+- Guide: the lights step has one line per light and no longer mentions sway.
+
+## 1.9.74
+- Guide: the "add an effect keyframe" step shows L1 + R1 together.
+
+## 1.9.73
+- Guide: first step lets you choose English or Français (L1 / R1, Cross to continue); the choice is kept and also applies to the replay guide. The rest of the mods stays in English.
+- Guide: the last step shows the real way to open it again (D-pad down held, Options, then Triangle).
+
+## 1.9.72
+- Guide: Quick Actions step updated (one command per button, no sets).
+
+## 1.9.71
+- Input visualizer: if it was on in the game it stays on when a replay opens.
+
+## 1.9.70
+- FX timeline moved above the game's whole replay window (above Exit Replay): the game's own keyframes are no longer hidden; bulbs hang above the round icons; the FX logo is next to the start of the track; the game's bar is no longer lifted.
+- Opening an effect keyframe (Cross on the pad, or a click) opens the effects window on its Keyframes settings tab instead of Weather.
+
+## 1.9.69
+- FX timeline: when the pad is on it (L1 + R1), the mouse is over it or its effects window is open, the track gets an outline in the theme colour and the FX logo turns white.
+
+## 1.9.68
+- In-game guide much simpler: quick menu, Quick Actions, Player spawn (D-pad up only after a first respawn on the player), Settings.
+
+## 1.9.67
+- Binds and buttons: R3 is shown as "Look behind" (fixed, with the red cross) instead of "free".
+
+## 1.9.66
+- Guide: the Quick Actions step explains how to assign a command to a button.
+
+## 1.9.65
+- Guide: Quick Actions, Spawn menu and Settings each have their own step.
+
+## 1.9.64
+- Guide: shorter steps (both guides).
+
+## 1.9.63
+- The FX label is now always inside the game's panel, at the start of the FX track.
+
+## 1.9.62
+- The small hint windows of the replay (guide reminder, effects timeline) are much smaller.
+
+## 1.9.61
+- Guide: new step saying every button can be changed and what can be bound (commands, cameras, quick actions, mod options...). The settings steps are shortened: just open the camera settings, then one step per camera that asks to press R1 for the next camera tab (the window hides until you did it).
+- Guide: it now runs every frame whatever the camera (it could stop answering while the camera settings were open).
+
+## 1.9.60
+- Replay: a small reminder at the bottom left (L3 + R3: guide).
+- FX timeline with the pad: L1 + R1 together puts the pad on the FX timeline (hint at the bottom right): D-pad left / right scrub (hold L2: x10), L1 / R1 previous / next effect keyframe, Square adds an effect keyframe at the playhead and opens the effects window, Cross opens it on the keyframe under the playhead, Triangle deletes it, Circle or D-pad up leave. The Share / Back button is no longer used.
+
+## 1.9.59
+- FX timeline: now right under the game's bar; the game's bar is lifted a few pixels so the effect icons are no longer over the play buttons (put back when the replay closes).
+
+## 1.9.58
+- Guide: when a step asks for an action (open the quick menu, open the settings), Cross hides the window so you can do it, and the next step opens once it is done. The window is now on the right so it does not cover the quick menu.
+
+## 1.9.57
+- Guide: button pictures instead of button names, no more duplicated lines.
+
+## 1.9.56
+- Step by step guide: opens by itself the first time a game starts (single or multi) and explains the quick menu, its Settings (camera settings with POV / Follow cam / Drone, Binds, Theme) and the other tools. Cross / A = next, Circle / B = back, Start = quit.
+- A second guide for the replay editor opens the first time a replay is opened: effect keyframes step by step, the effects window, lights (Free / Drone Light, sway), the FX timeline, deleting.
+- Read it again: quick menu > Settings > Guide (Y); in a replay press L3 + R3 together (or H on the keyboard).
+
+## 1.9.55
+- A small outlined "FX" mention at the start of the FX timeline, in the colour of the chosen HUD theme (on the left of the timeline when there is room on screen, otherwise just inside its start).
+
+## 1.9.54
+- Fixed a load error introduced in 1.9.50 (the "Clear Effects Keyframes" click hook used an unsupported hook type and stopped the rest of the effects editor from loading: keyframe-panel rows, delete buttons...). It is now a proper detour, in its own try block.
+- FX timeline navigation now goes through the game's own progress bar (clothes and everything follow, no stutter); if the bar does not move the replay it falls back to writing the clock. The bar's actions are logged ("progress bar action ...").
+- Effects window keyboard shortcuts for every pad button: Up/Down, Left/Right, Enter (A), Backspace (B), Insert (X, add keyframe), Delete (Y, delete keyframe), comma (L3, duplicate), period (R3, duplicate all), PageUp/PageDown (L1/R1, tab or previous/next key), Shift (L2, bigger steps), Ctrl (hold A, move a keyframe), E (open the window / the FX timeline).
+- The legends of the window show the keyboard keys when the keyboard or mouse was used last, and the pad buttons when the pad was.
+- Moving effect keyframes is logged to help diagnose.
+
+## 1.9.53
+- Gamepad access to the FX timeline without any keyframe panel: press Back / Select (a reminder is shown in the replay). RT with the mouse over the timeline still works.
+
+## 1.9.52
+- Update message: the "ignore" line now shows the button pictures (Circle / B, Esc) instead of text.
+
+## 1.9.51
+- Effects window: hold D-pad up / down to keep scrolling through the rows without releasing.
+
+## 1.9.50
+- Effects window, Lights: "Drone Light" is now its own entry next to Map Lights, Head Lamp, Cam Lamp and Free Light (drone lights are no longer in the Free Light list; L1 / R1 change light inside each list).
+- Light sway for every free light and drone light (also keyframable and saved in sets): Sway angle up to 180 deg, Sway speed up to 8 Hz, Sway position up to 30 m.
+- Effects window: long lists scroll (12 rows at a time) so the text stays big.
+- Replay menu: "Clear Effects Keyframes" button under "Clear Keyframes" (press twice, like the other delete-all).
+
+## 1.9.49
+- FX timeline mouse: positions are now converted to real screen pixels (the canvas mode is detected), and every click is logged ("TLFX: click at ...") to help diagnose.
+- The effects window opens with RT again from a game keyframe panel (R3 no longer opens it); without a game keyframe, RT opens it only with the mouse over the FX timeline.
+- Effects window: two new tabs, "Delete keyframe" and "Delete ALL keyframes", with clickable rows.
+
+## 1.9.48
+- The "new version is available" message now says "Circle / B or Esc to ignore" under the install buttons (those keys already dismissed it).
+
+## 1.9.47
+- Effects window without a game keyframe: RT opens it again, but only while the mouse cursor is over the FX timeline (R3 still opens it from a game keyframe panel).
+
+## 1.9.46
+- The effects window in the replay now opens with R3 instead of RT (RT is the game's replay FOV).
+
+## 1.9.45
+- Effect keyframes can be moved: hold the mouse on one on the FX timeline and drag it; with the gamepad (effects window opened with RT, tab list) hold A / Cross and press D-pad left / right. Releasing A without moving still opens the tab as before.
+
+## 1.9.44
+- FX timeline navigation without any game keyframe: click or drag on the FX timeline (mouse) to move the playhead; click a keyframe icon to go to it and open the effects window. Gamepad: press RT with the mouse over the FX timeline (no keyframe panel open) to open the effects window; in its tab list, D-pad left / right scrub the playhead (hold to speed up, L2 faster), LB / RB jump to the previous / next effect keyframe, X adds a keyframe at the playhead, B closes.
+
+## 1.9.43
+- The "updated to ..." window shown after an update now uses smaller text so the whole what's-new list fits, and stays on screen until you press B / Circle / Esc; it also closes by itself when a menu opens or a game starts.
+
+## 1.9.42
+- Improved Spawn: respawning with D-pad up while a player is chosen puts you at their position with the game's own spawn speed and angle (their speed and angle are no longer copied). New setting "D-pad up respawn: the game's normal speed" (on by default); any other respawn still copies their motion as before.
+
+## 1.9.41
+- Removed all the multiplayer features: the Group (relay, Ctrl+G panel, pad window, invitations, quick-menu Group button and join shortcut, game player list roster) and the sharing of free lights with other players (Steam party). The rear-view button (R3) is back to looking behind. Free lights, drone lights and saved light sets are unchanged and local.
+
+## 1.9.40
+- Group: a permanent free relay for everybody (Render): the relay runs WebSocket-only when hosted on a web platform, and the mod waits up to 70 s for the first connection (the free host wakes up in 30-60 s). Anyone with the mod just makes a group. README: step-by-step setup.
+
+## 1.9.39
+- Gamepad, Free Light list: on the "Saved set" row, L1 / R1 change the saved set (elsewhere in the list they change the light).
+- Relay host: `hank-host.js` uses ssh (localhost.run, nothing to install, no account) when cloudflared is not found.
+
+## 1.9.38
+- Free lights: saved sets, per map. "Save the lights as a new set" (or under a name in the mouse menu), then load a set later (replacing the current lights, or adding to them), overwrite or delete it. Everything is saved: position, aim, colour, intensity, lens, shadows, drone settings and model. Sets are in JibbersMods\Hank Mod Pack\Light Sets.json. A loaded set stays in the game (Leave in game) and becomes keyframes in a replay.
+
+## 1.9.37
+- Drone light: its settings are effect keyframes. Change a setting at the playhead and a keyframe is made there; the drone blends from one setting to the next through the replay (move it closer, change the angle, start an orbit...). "Place a drone light" button (a light that follows the rider from the start). In the game, the drone is moved by the game camera's update, so it flies with the rider while you play.
+
+## 1.9.36
+- Drone light reworked: the same settings as the Drone camera (distance, altitude, angle around the rider, aim height, reactivity, lead-ahead, orbit, hover drift, bank into turns, shake) plus a drone model: none, a simple drone built from shapes (spinning rotors, banks and leans), or a drone from the game when one without scripts is found in the scene (otherwise the simple one). Model size setting. The light aims at the rider by default.
+
+## 1.9.35
+- Free Light: "Follow the rider (drone)". The light flies with the rider, in the game and in the replay, at an offset (right / up / forward of his travel direction) with a reactivity (inertia) and a hover. It stays in the game (Leave in game is switched on) and can be combined with "Aim at the rider". New light settings: right/left, height, forward/back, reactivity, hover.
+
+## 1.9.34
+- Gamepad, Free Light list: L1 / R1 change the selected free light (instead of changing tab while that list is open).
+
+## 1.9.33
+- Free light "Aim at the rider": it now aims at the rider of the replay (the one the replay camera follows), not the game's live rider, and follows its movement from frame to frame.
+
+## 1.9.32
+- Replay: the game's keyframe window is kept at the left edge of the screen instead of opening above the keyframe (it no longer hides the centre of the picture).
+- Lights tabs: every light's on / off switches come first in its list, before the sliders.
+
+## 1.9.31
+- Follow cam / POV in the replay: choosing a preset (Side left, Front...) now also writes its camera values into the effect keyframes that hold them, so the angle really changes when there are several keyframes (before, the keyframes' own values hid the preset).
+- Replay menu, under the game's own "Delete keyframe": "Delete effects keyframe" (at the playhead) and "Delete ALL effects keyframes" (press twice).
+
+## 1.9.30
+- Group: no address to paste. `hank-host.js` / `start-host.bat` (relay/) start the relay and a free Cloudflare tunnel (no domain) and publish its address in update/relay.json; the mod finds it by itself when no address is set (or "auto" in group.json). An address pasted by hand still wins.
+
+## 1.9.29
+- Group relay: IPs are never stored or logged (only a random in-memory hash to count connections). New WebSocket door (port 7778) so the relay can sit behind a Cloudflare Tunnel: players paste `wss://relay.yourdomain` and no IP reaches the relay. The mod accepts `wss://` / `ws://` addresses. README: step-by-step tunnel setup.
+
+## 1.9.28
+- Follow cam (replay and play): new realism options: Shake speed, Shake position %, Shake aim %, Shake tilt (horizon sway) and Slow drift (the operator slowly loses and corrects the framing). All keyframable in the replay.
+
+## 1.9.27
+- Cam Lamp: Hand sway up to 30 deg with a Sway speed; the lamp can be moved forward / back (Forward offset) and its aim shifted (Aim left / right, up / down). 10 lenses (beam patterns: flashlight rings, hot spot, rings, window panes, blinds, star, foliage, barn doors...) chosen independently of the light, for the Cam Lamp and the free lights.
+- FX timeline: a keyframe with only lights shows just the bulb(s), no round icon.
+- Free Light: place a light ahead of the camera at a distance, move a light along the camera's axes, duplicate it. No camera keyframes needed.
+
+## 1.9.26
+- Group: the players of the game's server (the game's own player list) are listed to invite; the ones who run the mod and are on the relay can be invited. Your name on the relay is the name the game gives you.
+
+## 1.9.25
+- Quick menu: new "Group" action (R3 by default; while it is on R3 the quick menu no longer looks behind with that button) that opens a Group window made for the controller (D-pad + A / B, the code is typed with the D-pad).
+- Invites: in a group you can invite the players connected to the relay. They get a note and join with D-pad down + A (button in Settings > Binds: "Group invite: join") or Ctrl+J. The connection to the relay now stays open (option "Stay connected").
+
+## 1.9.24
+- New: Group panel (Ctrl+G), a group made through the game without Steam: a small relay server (relay/hank-relay.js) carries the messages; players share a 6-character code. The free lights use it. Other mods can use HankGroup.Channel.
+
+## 1.9.23
+- Free lights left in the game are shared with your party (players with the mod): they see them with the settings you gave them. Option "Show the free lights other players leave in the game".
+
+## 1.9.22
+- Free Light: "Leave in game" keeps the light where it is when you leave the replay, so it stays lit while you play.
+
+## 1.9.21
+- Free Light: edit a placed light (position X/Y/Z, rotation, tilt) and "Aim at the rider" to follow the rider automatically.
+
+## 1.9.20
+- Cam Lamp: with Aim distance at 0 the lamp now measures what is at the centre of the screen (ray from the camera) and points exactly at it, whatever the offset.
+
+## 1.9.19
+- FX timeline: the light icon is now a real light bulb picture, recoloured for each light.
+
+## 1.9.18
+- FX timeline: lights show as small bulbs under the round keyframe icon, one colour per light (Cam Lamp yellow, Head Lamp cyan, Map Lights orange, Free Light green).
+
+## 1.9.17
+- Free Light moved into the Lights tab. Free lights are now kept in an effect keyframe (shown on the FX timeline, saved with the clip and the presets). New button "Delete the game keyframe here".
+
+## 1.9.16
+- New tab "Free Light": place lights in the world at the camera; they stay put when you change frame or move through the slow motion. Several lights, each with lens type, shadows, intensity, range, beam, softness and colour.
+
+## 1.9.15
+- Cam Lamp: natural movement like the follow cam. New "Follow lag" (the beam trails behind camera turns) and "Hand sway" (slight hand-held drift), both keyframable.
+
+## 1.9.14
+- Cam Lamp: always aims at the centre of the screen, wherever it sits (new "Aim distance" setting, 0 = automatic).
+
+## 1.9.13
+
+### Fixed
+- Cam Lamp shadows: the lamp sat exactly on the camera, and a light at the camera hides its own shadows. It now has "Side offset" and "Height offset" settings (keyframable; the lens presets set them), so the shadows of objects and the rider show.
+- Map Lights ON / OFF did nothing on maps whose lights are not custom objects (street lamps, mesh spots): every non-sun light of the scene except the mod's own lamp now counts as a map light.
+- A shadow setting the game does not have (Light.shadowBias) no longer interrupts the others.
+
+## 1.9.12
+
+### Changed
+- Cam Lamp: "Range" now really lights farther: the game uses physical light falloff, so the intensity follows the range (relative to the 80 m reference lamp). The log shows the intensity actually sent.
+- Cam Lamp: Shadows (Off / Hard / Soft, on by default) so the lamp casts shadows from objects and the rider; the log says whether the game's URP settings allow shadows from extra lights.
+- Cam Lamp: lenses / lamp types now include Car headlight, Stage spot, Flood, Bulb and Lantern (all-around point lights) with their colours.
+- New: "Game lights" ON / OFF for Map Lights and Head Lamp.
+
+### Fixed
+- Changing the game's lights stuttered: lights are now written only when a value changes, Map Lights keep their own range, and a lamp missing from the scene is searched for every 8 s instead of every 1.5 s.
+
+## 1.9.11
+
+### Changed
+- Cam Lamp (Lights tab): the lamp the mod makes is now a real spotlight with its own keyframable settings: Intensity (0-500), Range (5-3000 m), Beam width (3-170 deg) and Edge softness, plus a "Lamp type" row with presets (Work lamp, Flashlight, Spotlight, Helicopter searchlight, Long-range spot). Settings follow the keyframes every frame. The old F3 Intensity / Range rows of the Cam Lamp are hidden (the game has no lamp of its own there).
+
 ## 1.9.10
 
 ### Fixed

@@ -34,7 +34,7 @@ internal static class ModUpdater
 
     /// <summary>The version the running DLL has (from its assembly), e.g. "1.52.9".</summary>
     /// <summary>The version of the pack, shown after "up to date" and after an update. Raised with every release.</summary>
-    internal const string Version = "1.9.10";
+    internal const string Version = "1.9.81";
 
     internal static string StatusText => State switch
     {
@@ -137,7 +137,7 @@ internal static class ModUpdater
         });
     }
 
-    static async Task<bool> RiderInWorld()
+    internal static async Task<bool> RiderInWorld()
     {
         var done = new TaskCompletionSource<bool>();
         Task.Run(() => MainThread.Run(() =>
@@ -293,7 +293,7 @@ internal static class ModUpdater
             if (!File.Exists(file)) return;
             var notes = File.ReadAllText(file).Trim();
             File.Delete(file);
-            Toast.Show("Hank Mod Pack updated to " + Version + (notes.Length > 0 ? "\n" + notes : ""), 9f);
+            Toast.Show("Hank Mod Pack updated to " + Version + (notes.Length > 0 ? "\n" + notes : ""), 900f, stay: true);
             log("updates: showed the details of the update.");
         }
         catch (Exception e) { log("updates: " + e.Message); }
