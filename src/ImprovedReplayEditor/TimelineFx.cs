@@ -648,7 +648,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     }
 
     int trimWant = -1; float trimUntil; int trimFixes;
-    int lastGameCount = -1; float nextGameWatch;
+    int lastGameCount = -1; float nextGameWatch; List<int> lastGameFrames = new();
 
     /// <summary>The first keyframe of the game's own timeline (when the clip has no keyframe at all yet) also moves the trim start onto it.</summary>
     void WatchGameKeys()
@@ -658,13 +658,26 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         try
         {
             var g = GameKeyframes();
-            if (lastGameCount < 0) { lastGameCount = g.Count; return; }
+            if (lastGameCount < 0) { lastGameCount = g.Count; lastGameFrames = g.Select(x => (int)x.yff).ToList(); return; }
             if (lastGameCount == 0 && g.Count > 0 && keys.Count == 0)
             {
                 var frame = g.Min(x => x.yff);
                 Log($"TLFX: first game keyframe at frame {frame}");
                 TrimStartTo(frame);
             }
+            // A keyframe added on the game's timeline (one more than before) also adds an effect keyframe there (empty; Triangle on the FX timeline deletes it).
+            var frames = g.Select(x => (int)x.yff).ToList();
+            if (inReplay && Enabled && lastGameCount >= 0 && g.Count == lastGameCount + 1 && lastGameFrames.Count == lastGameCount)
+            {
+                var added = frames.Where(f => !lastGameFrames.Contains(f)).ToList();
+                if (added.Count == 1 && !keys.Any(o => Math.Abs(o.Frame - added[0]) <= 1))
+                {
+                    keys.Add(new FxKey { Frame = added[0] });
+                    SyncKeyframes(); dirty = true;
+                    Log($"TLFX: game keyframe added at frame {added[0]}: effect keyframe added too");
+                }
+            }
+            lastGameFrames = frames;
             lastGameCount = g.Count;
         }
         catch (Exception e) { LogOnce("gamewatch", e); }

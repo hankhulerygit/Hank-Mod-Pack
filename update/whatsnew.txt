@@ -1,5 +1,5 @@
-Hank Mod Pack 1.9.81 - what's new:
+Hank Mod Pack 1.9.82 - what's new:
 - New lights: Free Light and Drone Light (follows the rider, drone model, sway, saved sets), Cam Lamp lenses.
 - Guide at first start (EN / FR), also in the replay editor (L3+R3).
 - FX timeline above the game's: one logo per effect, pad control (L1+R1).
-- One keyframe per Weather / Lights sub tab.
+- One keyframe per Weather / Lights sub tab; a game keyframe adds an effect keyframe.

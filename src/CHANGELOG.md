@@ -1,5 +1,8 @@
 # Hank Mod Pack changelog
 
+## 1.9.82
+- Adding a keyframe on the game's own timeline now also adds an effect keyframe at that frame (empty; it can be deleted afterwards).
+
 ## 1.9.81
 - The small corner windows (the "L3 R3 guide" hint and the FX timeline hint) are bigger, and the FX hint is wider so nothing is cut.
 
