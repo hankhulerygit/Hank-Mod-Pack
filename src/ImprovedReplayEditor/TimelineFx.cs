@@ -2280,7 +2280,8 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     {
         var cam = ResolveCamera(0); if (cam == 0 || Unity.IsNull(cam)) return;
         var tr = Unity.Transform(cam);
-        var dir = Unity.Call<Vector3>(tr, axis == 0 ? "get_forward" : axis == 1 ? "get_right" : "get_up");
+        var q = Unity.Call<Quaternion>(tr, "get_rotation");
+        var dir = Rotate(q, axis == 0 ? new Vector3(0, 0, 1) : axis == 1 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0));
         f.Pos = new Vector3(f.Pos.X + dir.X * meters, f.Pos.Y + dir.Y * meters, f.Pos.Z + dir.Z * meters);
         FreePlace(f); FreeStore(f);
     }
@@ -2288,7 +2289,18 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     void FreeAddAhead()
     {
         FreeAdd();
-        if (FreeCur() is { } f) { FreeMoveRel(f, 0, freeAhead); }
+        if (FreeCur() is { } f)
+        {
+            // From the camera's own position, along where it looks (the new light starts at the camera, so ahead = camera + forward * distance).
+            var cam = ResolveCamera(0); if (cam == 0 || Unity.IsNull(cam)) return;
+            var tr = Unity.Transform(cam);
+            var cp = Unity.Call<Vector3>(tr, "get_position"); var cq = Unity.Call<Quaternion>(tr, "get_rotation");
+            var fw = Rotate(cq, new Vector3(0, 0, 1));
+            f.Pos = new Vector3(cp.X + fw.X * freeAhead, cp.Y + fw.Y * freeAhead, cp.Z + fw.Z * freeAhead);
+            f.Rot = cq;
+            FreePlace(f); FreeStore(f);
+            Log($"TLFX: free light {f.Id} placed {freeAhead} m ahead of the camera");
+        }
     }
     void FreeDuplicate(FreeLight f)
     {
@@ -4217,6 +4229,32 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     // ---------------------------------------------------------------- Effects of a keyframe: one picture each (stacked above the FX timeline)
     sealed record Eff(string Id, string Tab, string Sub, string Kind, Color C, Func<string, bool> Owns, bool Time = false, bool Shake = false);
 
+    /// <summary>"kind;r;g;b" of the little picture before a tab (or sub tab) name in the effects window; "" = none.</summary>
+    static string LogoFor(string name, string tab = "")
+    {
+        string F(string k, Color c) => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0};{1:0.###};{2:0.###};{3:0.###}", k, c.R, c.G, c.B);
+        if (tab == "Weather")
+            return name switch
+            {
+                "Time" => F("clock", new Color(0.85f, 0.85f, 0.85f, 1f)), "Sun" => F("sun", new Color(1f, 0.75f, 0.2f, 1f)), "Moon" => F("moon", new Color(0.7f, 0.65f, 1f, 1f)),
+                "Clouds" => F("cloud", new Color(0.7f, 0.85f, 1f, 1f)), "Snowfall" => F("snow", new Color(0.45f, 0.75f, 1f, 1f)), "Fog" => F("fog", new Color(0.78f, 0.78f, 0.75f, 1f)),
+                "Powder" => F("powder", new Color(0.4f, 0.9f, 0.75f, 1f)), _ => "",
+            };
+        if (tab == "Lights")
+        {
+            if (name == "Drone Light") return F("drone", BulbColors[3].C);
+            var bc = BulbColors.FirstOrDefault(b => b.Name == name);
+            return bc.Name == null ? "" : F("bulb", bc.C);
+        }
+        var tc = TabColors.FirstOrDefault(t => t.Tab == name);
+        return name switch
+        {
+            "Weather" => F("weather", TabCol("Weather")), "Camera Shake" => F("ripple", TabCol("Camera Shake")), "Follow cam" => F("camera", new Color(1f, 0.55f, 0.75f, 1f)),
+            "POV" => F("eye", TabCol("POV")), "Lights" => F("bulb", BulbColors[0].C), "Drone" => F("drone", new Color(0.6f, 0.8f, 1f, 1f)), "Input visualizer" => F("pad", new Color(0.8f, 0.8f, 0.8f, 1f)),
+            _ => tc.Tab == null ? "" : F("dot", tc.C),
+        };
+    }
+
     static Color TabCol(string tab) => TabColors.First(t => t.Tab == tab).C;
 
     /// <summary>The effects a keyframe holds, in the order of the effects window (Weather first, then the other tabs, Lights last).</summary>
@@ -4851,10 +4889,10 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         }
         else
         {
-            list.Add(new(HankModPack.PadBtn.A, $"◄   {sections[fxTab].Title}   ►", InKey(sections[fxTab].Title) ? "KEY" : "", true, false, HasIcon: false));
+            list.Add(new(HankModPack.PadBtn.A, $"◄   {sections[fxTab].Title}   ►", InKey(sections[fxTab].Title) ? "KEY" : "", true, false, HasIcon: false, Logo: LogoFor(sections[fxTab].Title)));
             var shown = Math.Min(rowsNow.Count, FxVisible);
             for (var i = fxOff; i < fxOff + shown; i++)
-                list.Add(new(HankModPack.PadBtn.A, rowsNow[i].L + (rowsNow[i].Mod ? "  •" : ""), "", false, i == fxSel, HasIcon: false, Value: rowsNow[i].V, Bar: rowsNow[i].Bar));
+                list.Add(new(HankModPack.PadBtn.A, rowsNow[i].L + (rowsNow[i].Mod ? "  •" : ""), "", false, i == fxSel, HasIcon: false, Value: rowsNow[i].V, Bar: rowsNow[i].Bar, Logo: fxSub == "" && sections[fxTab].Title is "Weather" or "Lights" ? LogoFor(rowsNow[i].L, sections[fxTab].Title) : ""));
             if (rowsNow.Count > FxVisible) list.Add(new(HankModPack.PadBtn.A, $"{(fxOff > 0 ? "\u25B2 " : "")}{fxOff + 1}-{fxOff + shown} / {rowsNow.Count}{(fxOff + shown < rowsNow.Count ? " \u25BC" : "")}", "", false, false, HasIcon: false, Small: true));
             count = shown + (rowsNow.Count > FxVisible ? 1 : 0);
             list.Add(new(HankModPack.PadBtn.A, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (HankModPack.PadBtn.DpadDown, "choose / change"), (HankModPack.PadBtn.A, "next"), (HankModPack.PadBtn.B, "back") }));

@@ -14,7 +14,7 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
 {
     /// <summary>One line of the panel. <paramref name="Badge"/> is a small pill on the right ("ON", "OFF", "ACTIVE"), empty for none.</summary>
     public readonly record struct Row(PadBtn Icon, string Label, string Badge, bool BadgeOn, bool Highlight,
-        bool HasIcon = true, string Value = "", float Bar = -1f, bool Small = false, IReadOnlyList<(PadBtn Icon, string Text)>? Legend = null);
+        bool HasIcon = true, string Value = "", float Bar = -1f, bool Small = false, IReadOnlyList<(PadBtn Icon, string Text)>? Legend = null, string Logo = "");
 
     // Layout, in canvas pixels at 100 %.
     public const float PanelWidth = 560, Margin = 28, Pad = 20, HeaderHeight = 66, RowHeight = 62, IconHeight = 46, FootPad = 14;
@@ -62,7 +62,7 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
     /// <param name="look">The HUD theme to dress the panel in (null = the default dark panel).</param>
     public void Show(string title, IReadOnlyList<Row> rows, PadStyle style, float scalePercent, float opacityPercent, Look? look = null, float width = PanelWidth)
     {
-        var sig = $"{RightSide}|{Compact}|{title}|{style}|{scalePercent}|{opacityPercent}|{look?.Name}|{width}|" + string.Join(";", rows.Select(r => $"{r.Icon},{r.Label},{r.Badge},{r.BadgeOn},{r.Highlight},{r.HasIcon},{r.Value},{r.Bar:0.###},{r.Small},{(r.Legend is null ? "" : string.Join("/", r.Legend.Select(l => l.Icon + l.Text)))}"));
+        var sig = $"{RightSide}|{Compact}|{title}|{style}|{scalePercent}|{opacityPercent}|{look?.Name}|{width}|" + string.Join(";", rows.Select(r => $"{r.Icon},{r.Label},{r.Badge},{r.BadgeOn},{r.Highlight},{r.HasIcon},{r.Value},{r.Bar:0.###},{r.Small},{(r.Legend is null ? "" : string.Join("/", r.Legend.Select(l => l.Icon + l.Text)))},{r.Logo}"));
         if (root is not null && sig == signature && !Unity.IsNull(root.Target)) return;
 
         // Not more than one try per half second (the game's font is not always ready).
@@ -195,6 +195,19 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
                     Text(panel, text, font, size, new Color(col.R, col.G, col.B, 1), "Midline", iconX, iconY, iconW, iconH, bold: true);
                 }
                 labelX = Pad * k + iconW - 6 * k + 16 * k;
+            }
+
+            if (row.Logo.Length > 0 && !row.Small)
+            {
+                // A little picture before the name (kind;r;g;b), drawn in code.
+                var lp = row.Logo.Split(';');
+                if (lp.Length == 4 && float.TryParse(lp[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var lr) && float.TryParse(lp[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var lg) && float.TryParse(lp[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var lb))
+                {
+                    var ls = rh * 0.72f;
+                    var ltex = Own(HudArt.MakeTexture(TimelineFx.FxIcons.Raster(lp[0], lr, lg, lb, 64), 64, 64));
+                    Picture(panel, ltex, Pad * k, y + (rh - ls) / 2, ls, ls);
+                    labelX = Pad * k + ls + 12 * k;
+                }
             }
 
             if (row.Legend is { Count: > 0 } legend)
