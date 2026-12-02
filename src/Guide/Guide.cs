@@ -14,7 +14,7 @@ namespace HankModPack;
 internal static class Guide
 {
     internal enum Kind { None, Main, Replay }
-    const string Revision = "1";   // raise it to show the guide again to everybody after a big change
+    static string Revision => ModUpdater.Version;   // the guide opens again after every update (a new version number)
 
     sealed record Step(string Title, string[] Lines, string Wait = "");
 
