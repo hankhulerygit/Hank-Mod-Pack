@@ -1,7 +1,9 @@
-Hank Mod Pack 1.9.84 - what's new:
-- New lights: Free Light and Drone Light (follows the rider, drone model, sway, saved sets), Cam Lamp lenses.
-- Guide at first start (EN / FR), also in the replay editor (L3+R3).
-- FX timeline above the game's: one logo per effect, pad control (L1+R1).
-- One keyframe per Weather / Lights sub tab; a game keyframe adds an effect keyframe.
-- Logos before the tab names in the effects window.
-- The guide opens again after every update.
+Hank Mod Pack 2.0 - what's new:
+- Object Dropper: Quick menu > Custom objects places 3D objects in the game. 14 objects are already included, plus a Winch (tow rope). Move, rotate, resize or delete a placed object with R2 (it lights up when you can pick it). Layouts are saved per map. Blocked online.
+- Colliders: in the edit window of an object (R2) > Collision: Object, Rail (magnetizes like the game's rails) or Box. You create a collider once, then it stays saved with the layout.
+- Tow rope: the Winch pulls you up the slope. L1 = left hand, R1 = right hand, both = two hands. You can hide the generator and keep the rope.
+- Lights: Free Light and Drone Light in the replay editor (colour, intensity, lens, blink, sway), saved sets of lights per map, lights that stay lit in the game.
+- Drone: the replay drone is the one of the game's Drone camera. New "Drone view" films from its exact position, with a smoothness slider. Drone models and textures, add your own.
+- Camera list: D-pad to preview each camera, Triangle = Edit Camera, Cross = keep it, Circle = back.
+- Hank Object Importer: converts a 3D model (FBX, OBJ, GLB, GLTF, DAE, STL, PLY, ZIP) for the Object Dropper, reduces heavy models, shrinks textures.
+- Mod folder JibbersMods/Hank Mod Pack with a README in every folder.
