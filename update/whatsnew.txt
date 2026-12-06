@@ -7,3 +7,5 @@ Hank Mod Pack 2.0 - what's new:
 - Camera list: D-pad to preview each camera, Triangle = Edit Camera, Cross = keep it, Circle = back.
 - Hank Object Importer: converts a 3D model (FBX, OBJ, GLB, GLTF, DAE, STL, PLY, ZIP) for the Object Dropper, reduces heavy models, shrinks textures.
 - Mod folder JibbersMods/Hank Mod Pack with a README in every folder.
+
+Give me feedback,leave a like :)
