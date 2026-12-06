@@ -34,7 +34,7 @@ internal static class ModUpdater
 
     /// <summary>The version the running DLL has (from its assembly), e.g. "1.52.9".</summary>
     /// <summary>The version of the pack, shown after "up to date" and after an update. Raised with every release.</summary>
-    internal const string Version = "1.9.84";
+    internal const string Version = "2.0.0";
 
     internal static string StatusText => State switch
     {
@@ -267,6 +267,17 @@ internal static class ModUpdater
         finally { lock (gate) busy = false; }
     }
 
+    /// <summary>The number of the update on its own line (drawn big and coloured by the message), then the details without their first line (it repeats the number).</summary>
+    static string VersionAndNotes(string? notes)
+    {
+        if (notes is not { Length: > 0 }) return "";
+        var lines = notes.Split('\n').ToList();
+        var m = System.Text.RegularExpressions.Regex.Match(lines[0], @"\d+\.\d+\.\d+");
+        if (!m.Success) return notes + "\n";
+        lines.RemoveAt(0);
+        return "[v]" + m.Value + "\n" + (lines.Count > 0 ? string.Join("\n", lines) + "\n" : "");
+    }
+
     /// <summary>The details of the update: <c>update/whatsnew.txt</c> of the repository (a few short lines).</summary>
     static async Task<string?> Notes(HttpClient http, Action<string> log)
     {
@@ -293,7 +304,7 @@ internal static class ModUpdater
             if (!File.Exists(file)) return;
             var notes = File.ReadAllText(file).Trim();
             File.Delete(file);
-            Toast.Show("Hank Mod Pack updated to " + Version + (notes.Length > 0 ? "\n" + notes : ""), 900f, stay: true);
+            Toast.Show("Hank Mod Pack updated\n[v]" + Version + (notes.Length > 0 ? "\n" + string.Join("\n", notes.Replace("\r", "").Split('\n').Where((l, i) => !(i == 0 && System.Text.RegularExpressions.Regex.IsMatch(l, @"\d+\.\d+\.\d+")))) : ""), 900f, stay: true);
             log("updates: showed the details of the update.");
         }
         catch (Exception e) { log("updates: " + e.Message); }
@@ -324,7 +335,7 @@ internal static class ModUpdater
         log("updates: a new Hank Mod Pack is on GitHub.");
         if (Mode != "auto")
         {
-            Toast.Show("Hank Mod Pack: a new version is available\n" + (pendingNotes is { Length: > 0 } ? pendingNotes + "\n" : "") + "Triangle / Y or Alt Gr to install", 25f);
+            Toast.Show("Hank Mod Pack: a new version is available\n" + VersionAndNotes(pendingNotes) + "Triangle / Y or Alt Gr to install", 25f);
             Watch();
         }
     }
@@ -355,7 +366,7 @@ internal static class ModUpdater
             State = "Installed";
             log($"updates: installed the new Hank Mod Pack ({AssemblyName.GetAssemblyName(current!).Version}); it is used from the next launch.");
             try { File.WriteAllText(Path.Combine(PackFiles.Dir, "whatsnew.txt"), pendingNotes ?? ""); } catch { }
-            Toast.Show("Hank Mod Pack updated\n" + (pendingNotes is { Length: > 0 } ? pendingNotes + "\n" : "") + "Restart the game to use it", 8f);
+            Toast.Show("Hank Mod Pack updated\n" + VersionAndNotes(pendingNotes) + "Restart the game to use it", 8f);
         }
         catch
         {

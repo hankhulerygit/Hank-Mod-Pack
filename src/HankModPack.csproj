@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AssemblyName>HankModPack</AssemblyName>
-    <Version>1.9.84</Version>
+    <Version>2.0.0</Version>
   </PropertyGroup>
   <ItemGroup><InternalsVisibleTo Include="HankModPack.Tests" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="Fonts\*.ttf" LogicalName="HankModPack.Fonts.%(Filename)%(Extension)" /><EmbeddedResource Include="Hud\bulb.bin" LogicalName="HankModPack.bulb.bin" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Fonts\*.ttf" LogicalName="HankModPack.Fonts.%(Filename)%(Extension)" /><EmbeddedResource Include="Hud\drone_texture.png" LogicalName="HankModPack.drone_texture.png" /><EmbeddedResource Include="Hud\DroneThemes\*.png" LogicalName="HankModPack.dronetheme.%(Filename)%(Extension)" /><EmbeddedResource Include="Hud\CustomStarter\**\*.*" LogicalName="custom/%(RecursiveDir)%(Filename)%(Extension)" /><EmbeddedResource Include="CustomObjects\Assets\*.*" Exclude="CustomObjects\Assets\README.md" LogicalName="HankModPack.winch.%(Filename)%(Extension)" /><EmbeddedResource Include="CustomObjects\Starter\Dropper_Objects.zip" LogicalName="HankModPack.dropper_objects.zip" /><EmbeddedResource Include="Hank_Object_Importer.html" LogicalName="HankModPack.tools.Hank_Object_Importer.html" /><EmbeddedResource Include="Hud\drone.bin" LogicalName="HankModPack.drone.bin" /><EmbeddedResource Include="Hud\bulb.bin" LogicalName="HankModPack.bulb.bin" /></ItemGroup>
 </Project>
