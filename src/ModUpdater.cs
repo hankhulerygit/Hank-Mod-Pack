@@ -364,6 +364,7 @@ internal static class ModUpdater
             File.Move(current!, old);          // allowed while the game runs: the loaded DLL keeps working
             File.Move(tmp, current!);
             State = "Installed";
+            Stats.CountDownload();
             log($"updates: installed the new Hank Mod Pack ({AssemblyName.GetAssemblyName(current!).Version}); it is used from the next launch.");
             try { File.WriteAllText(Path.Combine(PackFiles.Dir, "whatsnew.txt"), pendingNotes ?? ""); } catch { }
             Toast.Show("Hank Mod Pack updated\n" + VersionAndNotes(pendingNotes) + "Restart the game to use it", 8f);
