@@ -18,7 +18,7 @@ public sealed unsafe partial class LookAroundMod
     const int Hdr = 6;     // rows above the options: camera on / off, preset, save, save as new, rename, delete
 
     bool editorOpen, editorInit;
-    int edTab, edSel, edTop, edRepeats;
+    int edTab, edSel, edTop, edRepeats; bool edSingle;   // edSingle: opened with Triangle from the quick menu: only the camera in use
     PadButton edPrev;
     long edNextRepeat;
     bool edMuted;
@@ -51,11 +51,13 @@ public sealed unsafe partial class LookAroundMod
         catch (Exception e) { Once("editor-unfreeze", e); }
     }
 
-    void OpenEditor()
+    void OpenEditor(bool single = false)
     {
+        edSingle = single;
         if (PlayCamerasMod.Instance is not { } pc) return;
         Log("camera editor: open");
-        menuOpen = false; lingerEnd = 0; ReleaseSticky();
+        menuOpen = false; lingerEnd = 0;
+ ReleaseSticky();
         overlay.Hide();
         Stop("editor");
         needRelease = true;
@@ -104,7 +106,7 @@ public sealed unsafe partial class LookAroundMod
         var count = settings.Count + Hdr;
 
         if (Hit(PadButton.B) || Hit(PadButton.Back)) { CloseEditor(); return; }
-        if (Hit(PadButton.LeftShoulder) || Hit(PadButton.RightShoulder))
+        if (!edSingle && (Hit(PadButton.LeftShoulder) || Hit(PadButton.RightShoulder)))
         {
             edTab = (edTab + (Hit(PadButton.RightShoulder) ? 1 : EditorCameras.Length - 1)) % EditorCameras.Length;
             edSel = 0; edTop = 0;
@@ -175,7 +177,7 @@ public sealed unsafe partial class LookAroundMod
         rows.Add(new(PadBtn.A, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.LB, ""), (PadBtn.RB, "camera"), (PadBtn.DpadDown, "select / change") }));
         rows.Add(new(PadBtn.A, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.A, "on / off"), (PadBtn.Y, "reset"), (PadBtn.B, "close") }));
         var more = count > EditorWindow ? $"   {edSel + 1}/{count}" : "";
-        overlay.Show($"{cam.ToUpperInvariant()}  ({edTab + 1}/{EditorCameras.Length}){more}", rows, CurrentStyle(), Math.Min(MenuScale, 82000f / (66 + 14 + 62 * Math.Min(count, EditorWindow) + 80)), MenuOpacity, HankHudMod.Instance?.CurrentLook, 560);   // smaller text: every setting fits without scrolling
+        overlay.Show($"{cam.ToUpperInvariant()}{(edSingle ? "" : $"  ({edTab + 1}/{EditorCameras.Length})")}{more}", rows, CurrentStyle(), Math.Min(MenuScale, 82000f / (66 + 14 + 62 * Math.Min(count, EditorWindow) + 80)), MenuOpacity, HankHudMod.Instance?.CurrentLook, 560);   // smaller text: every setting fits without scrolling
     }
 
     // ---------------------------------------------------------------- Presets

@@ -66,7 +66,7 @@ internal static class Shared
         {
             Directory.CreateDirectory(PackDir);
             var readme = Path.Combine(PackDir, "README.md");
-            if (!File.Exists(readme)) try { File.WriteAllText(readme, ReadmeText); } catch { }
+            try { if (File.Exists(readme)) File.Delete(readme); } catch { }   // replaced by README.txt (PackReadmes), which describes every folder
             foreach (var name in new[] { "Overlay Files", "Fun Overlay" }) // anciens emplacements, directement dans JibbersMods
             {
                 var from = Path.Combine(Bootstrap.ModsDir, name);

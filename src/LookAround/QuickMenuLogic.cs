@@ -25,14 +25,12 @@ public sealed unsafe partial class LookAroundMod
     // Fixed buttons (they cannot be changed): look behind = R3, Mods = Share, Settings = Options.
     string RearButtonName => "RSB / R3";
     string CameraButtonName => Assigned("menu_camera", Q.CameraButtonName);
+    string CustomButtonName => Assigned("menu_custom", Q.CustomButtonName);
     string SpawnButtonName => Assigned("menu_spawn", Q.SpawnButtonName);
     string FunButtonName => Assigned("menu_fun", Q.FunButtonName);
     string OverlayButtonName => Assigned("menu_overlay", Q.OverlayButtonName);
+    string MuteButtonName => Assigned("menu_mute", Q.MuteButtonName);
     string PadOvButtonName => Assigned("menu_padov", Q.PadOvButtonName);
-    string PovButtonName => Assigned("cam_pov", Q.PovButtonName);
-    string FollowButtonName => Assigned("cam_follow", Q.FollowButtonName);
-    string DroneButtonName => Assigned("cam_drone", Q.DroneButtonName);
-    string DefaultButtonName => Assigned("cam_default", Q.DefaultButtonName);
     string DirectPovName => Assigned("menu_cam_pov", Q.DirectPovName);
     string DirectFollowName => Assigned("menu_cam_follow", Q.DirectFollowName);
     string DirectDroneName => Assigned("menu_cam_drone", Q.DirectDroneName);
@@ -57,8 +55,8 @@ public sealed unsafe partial class LookAroundMod
     /// <summary>The free look zoom uses L1 / R1 too: while the menu is shown, a button that changes the HUD does not zoom.</summary>
     bool ZoomBlocked(PadBtn b) => ShowMenu && (Parse(HudPrevName) == b || Parse(HudNextName) == b || Parse(DirectPovName) == b || Parse(DetachButtonName) == b
         || Parse(PadOvButtonName) == b || Parse(ThemesButtonName) == b || Parse(ShortcutsButtonName) == b || Parse(SpawnButtonName) == b
-        || Parse(CameraButtonName) == b || Parse(FollowButtonName) == b || Parse(DroneButtonName) == b || Parse(ModsButtonName) == b
-        || Parse(FunButtonName) == b || Parse(OverlayButtonName) == b || Parse(HudButtonName) == b || Parse(DefaultButtonName) == b
+        || Parse(CameraButtonName) == b || Parse(CustomButtonName) == b || Parse(ModsButtonName) == b
+        || Parse(FunButtonName) == b || Parse(OverlayButtonName) == b || Parse(MuteButtonName) == b || Parse(HudButtonName) == b
 );   // a button that runs a menu action must not also zoom
 
     // ---------------------------------------------------------------- Buttons
@@ -85,7 +83,8 @@ public sealed unsafe partial class LookAroundMod
     {
         PadBtn.A => PadButton.A, PadBtn.B => PadButton.B, PadBtn.X => PadButton.X, PadBtn.Y => PadButton.Y,
         PadBtn.LB => PadButton.LeftShoulder, PadBtn.RB => PadButton.RightShoulder, PadBtn.L3 => PadButton.LeftStick, PadBtn.R3 => PadButton.RightStick,
-        PadBtn.Back => PadButton.Back, PadBtn.Start => PadButton.Start, PadBtn.DpadDown => PadButton.DpadDown, _ => PadButton.None,
+        PadBtn.Back => PadButton.Back, PadBtn.Start => PadButton.Start, PadBtn.DpadDown => PadButton.DpadDown,
+        PadBtn.DpadLeft => PadButton.DpadLeft, PadBtn.DpadRight => PadButton.DpadRight, PadBtn.DpadUp => PadButton.DpadUp, _ => PadButton.None,
     };
 
     static bool IsDown(PadBtn b, Pads p) => b switch
@@ -98,6 +97,7 @@ public sealed unsafe partial class LookAroundMod
     // ---------------------------------------------------------------- State
 
     enum MenuPage { Main, Camera, Settings }
+    string camBefore = "Game camera";   // the camera in use when the camera list opened: Circle puts it back
 
     readonly QuickMenuOverlay overlay = new();
     HashSet<PadBtn> prevDown = new();
@@ -127,6 +127,8 @@ public sealed unsafe partial class LookAroundMod
             () => { if (bindsOpen) CloseBinds(); },
             () => { if (setsOpen) CloseSets(); },
             () => { if (themeOpen) CloseTheme(); },
+            () => { if (custOpen) CloseCustom(); },
+            () => { CloseCustomEdit(); global::HankModPack.CustomObjectsStore.Done(); },
             () => { if (stickyMuted) { mute.Restore(); stickyMuted = false; } },
             () => Stop("disabled or scene changed"),
             mute.Restore, upMute.Restore, Pointer.Restore, Unfreeze, spawnerLookup.Invalidate);
@@ -140,7 +142,7 @@ public sealed unsafe partial class LookAroundMod
 
     protected override void OnPackUnload()
     {
-        try { MainThread.Run(() => { if (editorOpen) CloseEditor(); if (modsOpen) CloseMods(); if (bindsOpen) CloseBinds(); if (setsOpen) CloseSets(); if (themeOpen) CloseTheme(); overlay.Dispose(); }); } catch { }
+        try { MainThread.Run(() => { if (editorOpen) CloseEditor(); if (modsOpen) CloseMods(); if (bindsOpen) CloseBinds(); if (setsOpen) CloseSets(); if (themeOpen) CloseTheme(); if (custOpen) CloseCustom(); overlay.Dispose(); }); } catch { }
     }
 
     // ---------------------------------------------------------------- Which pad pictures
@@ -148,6 +150,10 @@ public sealed unsafe partial class LookAroundMod
     /// <summary>The button pictures to use anywhere in the pack (replay editor too): the choice in Settings, or the real controller (a Sony pad seen as an Xbox one by Steam Input is still a PlayStation pad).</summary>
     internal static PadStyle IconStyleNow()
         => instance is { } me ? me.CurrentStyle() : QuickMenuMod.Instance?.IconStyle == "PlayStation" ? PadStyle.PlayStation : PadStyle.Xbox;
+
+    /// <summary>What the quick menu shows now, for the guide: "" = nothing, "menu" = the main list, "settings" = the Settings list.</summary>
+    internal static string GuideState() => instance is not { } m ? "" : m.editorOpen ? "camera:" + m.edTab : m.page == MenuPage.Settings && m.menuOpen ? "settings" : m.menuOpen ? "menu" : m.themeOpen || m.custOpen || m.modsOpen || m.bindsOpen || m.setsOpen || m.layOpen ? "window" : "";   // the reminder stays hidden while any window is open
+    internal static PadStyle GuideStyle() => instance?.CurrentStyle() ?? PadStyle.Xbox;
 
     PadStyle CurrentStyle()
     {
@@ -186,15 +192,29 @@ public sealed unsafe partial class LookAroundMod
 
     // ---------------------------------------------------------------- Every frame
 
+    long camUpSince; bool camUpDone;
+    bool camDownHeld;   // D-pad down still held from opening the camera list
     void MenuTick(nint self, Pads pad, long now)
     {
         if (editorOpen) { EditorTick(pad, now); return; }
         if (modsOpen) { ModsTick(pad, now); return; }
         if (bindsOpen) { BindsTick(pad, now); return; }
         if (setsOpen) { SetsTick(pad, now); return; }
+        if (custOpen) { CustomTick(pad, now); return; }
         if (themeOpen) { ThemeTick(pad, now); return; }
         var cur = new HashSet<PadBtn>();
         foreach (var b in Mappable) if (IsDown(b, pad)) cur.Add(b);
+        if (page == MenuPage.Camera)   // the camera list: D-pad up / down (or left / right) choose
+        {
+            if (IsDown(PadBtn.DpadLeft, pad)) cur.Add(PadBtn.DpadLeft); if (IsDown(PadBtn.DpadRight, pad)) cur.Add(PadBtn.DpadRight);
+            if (camDownHeld && !IsDown(PadBtn.DpadDown, pad)) camDownHeld = false;   // the D-pad down that opened the list must be let go first
+            if (!camDownHeld && IsDown(PadBtn.DpadDown, pad)) cur.Add(PadBtn.DpadDown);
+            if (IsDown(PadBtn.DpadUp, pad)) cur.Add(PadBtn.DpadUp);
+            // D-pad up held for a moment: back to the game's camera (a short press only goes to the previous one)
+            if (IsDown(PadBtn.DpadUp, pad)) { if (camUpSince == 0) camUpSince = now; else if (!camUpDone && now - camUpSince > Stopwatch.Frequency * 6 / 10) { camUpDone = true; PlayCamerasMod.Instance?.Select("Game camera"); Log("quick menu: D-pad up held, the game's camera is back"); } }
+            else { camUpSince = 0; camUpDone = false; }
+        }
+        else { camUpSince = 0; camUpDone = false; }
         var pressed = cur.Where(b => !prevDown.Contains(b)).ToHashSet();
         prevDown = cur;
         var kbNow = new HashSet<Key>();
@@ -241,9 +261,9 @@ public sealed unsafe partial class LookAroundMod
             if (Parse(name) is { } bt) items.Add((Order(bt), new(bt, action, "", false, false)));
             else if (ParseKey(name) is { } k) items.Add((100, new(PadBtn.A, action, "", false, false, HasIcon: false, Value: KeyLabel(k))));
         }
-        A(CameraButtonName, "Cameras"); A(SpawnButtonName, "Spawn menu"); A(EditorButtonName, "Settings / Binds / Themes"); A(ThemesButtonName, "Themes"); A(ModsButtonName, "Mods");
+        A(CameraButtonName, "Cameras"); A(CustomButtonName, "Custom objects"); A(SpawnButtonName, "Spawn menu"); A(EditorButtonName, "Settings / Binds / Themes"); A(ThemesButtonName, "Themes"); A(ModsButtonName, "Mods");
         A(ShortcutsButtonName, "Quick Actions"); A(DetachButtonName, "Detach both skis"); A(FunButtonName, "Fun overlays"); A(HudButtonName, "HUD on / off");
-        A(OverlayButtonName, "Banner overlays"); A(PadOvButtonName, "Input visualizer"); A(DirectPovName, "POV camera"); A(DirectFollowName, "Follow cam"); A(DirectDroneName, "Drone camera");
+        A(OverlayButtonName, "Mod trick banners"); A(MuteButtonName, "Banner sound on / off"); A(PadOvButtonName, "Input visualizer"); A(DirectPovName, "POV camera"); A(DirectFollowName, "Follow cam"); A(DirectDroneName, "Drone camera");
         A(DirectGameName, "Game camera"); A(HudPrevName, "Theme previous"); A(HudNextName, "Theme next"); A(RearButtonName, "Look behind");
         return items.OrderBy(i => i.Order).Select(i => i.Row).ToList();
     }
@@ -275,7 +295,8 @@ public sealed unsafe partial class LookAroundMod
 
         if (page == MenuPage.Main)
         {
-            if (PlayCamerasMod.Instance is not null && P(CameraButtonName)) { Flash("camera", now, () => { page = MenuPage.Camera; Log("quick menu: camera list"); }); return; }
+            if (PlayCamerasMod.Instance is not null && P(CameraButtonName)) { Flash("camera", now, () => { page = MenuPage.Camera; camDownHeld = true; camBefore = PlayCamerasMod.Instance?.CurrentName ?? "Game camera"; Log("quick menu: camera list"); }); return; }
+            if (P(CustomButtonName)) { Flash("custom", now, OpenCustom); return; }
             if (P(SpawnButtonName)) { Flash("spawn", now, OpenSpawn); return; }
             if (P(ModsButtonName)) { Flash("mods", now, OpenMods); return; }
             if (P(ShortcutsButtonName)) { Flash("sets", now, () => OpenSets(true)); return; }
@@ -300,7 +321,8 @@ public sealed unsafe partial class LookAroundMod
                 if (P(HudPrevName)) { hud.CycleTheme(-1); Linger("hudprev", now); return; }
             }
             if (P(FunButtonName)) { Toggle(Shared.Events, "Fun", "fun", now); return; }
-            if (P(OverlayButtonName)) { Toggle(Shared.Main, "Overlay", "overlay", now); return; }
+            if (P(OverlayButtonName) && Shared.Main is { } rbo) { rbo.ToggleBanners(); Linger("overlay", now); return; }
+            if (P(MuteButtonName) && Shared.Main is { } rbm) { rbm.ToggleSoundMute(); Linger("mute", now); return; }
             if (HankHudMod.Instance is not null && P(ThemesButtonName)) { Flash("themes", now, OpenTheme); return; }
             if (P(PadOvButtonName)) { PadOverlayMod.Instance?.ToggleManual(); Linger("padov", now); return; }
             // Straight to a camera, without the camera list.
@@ -318,7 +340,6 @@ public sealed unsafe partial class LookAroundMod
         // Settings: camera settings (the camera editor) or binds
         if (page == MenuPage.Settings)
         {
-            if (PlayCamerasMod.Instance is not null && pressed.Contains(PadBtn.A)) { Flash("set:cam", now, OpenEditor); return; }
             if (pressed.Contains(PadBtn.X)) { Flash("set:binds", now, OpenBinds); return; }
             if (HankHudMod.Instance is not null && pressed.Contains(PadBtn.RB)) { Flash("set:theme", now, OpenTheme); return; }
             if (pressed.Contains(PadBtn.B) || P(EditorButtonName)) { page = MenuPage.Main; Log("quick menu: back to the main list"); }
@@ -326,15 +347,35 @@ public sealed unsafe partial class LookAroundMod
         }
 
         // Camera list
-        foreach (var (button, camera) in new[] { (PovButtonName, "POV"), (FollowButtonName, "Follow cam"), (DroneButtonName, "Drone"), (DefaultButtonName, "Game camera") })
-            if (P(button))
-            {
-                PlayCamerasMod.Instance?.Select(camera);
-                Log($"quick menu: camera -> {camera}");
-                Linger("cam:" + camera, now);
-                return;
-            }
-        if (P(CameraButtonName)) { page = MenuPage.Main; Log("quick menu: back to the main list"); }
+        // no button picks a camera here: D-pad left / right or L1 / R1 move through them, Triangle edits the one chosen, Cross goes back into the game with it
+        if (pressed.Contains(PadBtn.Y) && PlayCamerasMod.Instance is { } pcl)
+        {
+            if (pcl.CurrentName != "Game camera") Flash("camedit", now, () => OpenEditor(true));
+            return;
+        }
+        // D-pad up / down (or left / right): the previous / next camera of the list
+        var step = pressed.Contains(PadBtn.DpadLeft) || pressed.Contains(PadBtn.DpadUp) ? -1 : pressed.Contains(PadBtn.DpadRight) || pressed.Contains(PadBtn.DpadDown) ? 1 : 0;
+        if (step != 0 && PlayCamerasMod.Instance is { } pcn)
+        {
+            var order = new[] { "POV", "Follow cam", "Drone", "Game camera" };
+            var at = Math.Max(0, Array.IndexOf(order, pcn.CurrentName));
+            var to = order[(at + step + order.Length) % order.Length];
+            pcn.Select(to); Log($"quick menu: camera -> {to} (next / previous)"); return;   // the list stays open: the next camera is one press away
+        }
+        if (pressed.Contains(PadBtn.A))
+        {
+            Log("quick menu: camera list closed with Cross");
+            menuOpen = false; lingerEnd = 0; ReleaseSticky(); overlay.Hide(); Stop("menu"); needRelease = true;
+            return;
+        }
+        if (pressed.Contains(PadBtn.B))
+        {
+            // Circle: leaves the camera list; the camera that was in use when it opened is put back
+            if (PlayCamerasMod.Instance is { } pcb && pcb.CurrentName != camBefore) pcb.Select(camBefore);
+            Log("quick menu: camera list left with Circle");
+            menuOpen = false; lingerEnd = 0; ReleaseSticky(); overlay.Hide(); Stop("menu"); needRelease = true;
+            return;
+        }
     }
 
     void Toggle(PackPart? mod, string name, string row, long now)
@@ -382,8 +423,9 @@ public sealed unsafe partial class LookAroundMod
             // the ones with no button after them, and the theme rows (L1 / R1) last.
             var items = new List<(int Order, QuickMenuOverlay.Row Row)>();
             // Only the actions that have a button are listed (the whole list is in Settings > Binds & buttons).
-            void Add(string name, string label, string badge, bool on, string hl) { if (IsAssigned(name)) items.Add((Order(Parse(name)), R(name, label, badge, on, hl))); }
+            void Add(string name, string label, string badge, bool on, string hl) { if (IsAssigned(name)) { var row = R(name, label, badge, on, hl); if (hl == "custom" && CustomObjectsStore.Online) row = row with { Label = "Custom objects (blocked online)", Red = true }; items.Add((Order(Parse(name)), row)); } }
             if (cams is not null) Add(CameraButtonName, "Cameras", "", false, "camera");
+            Add(CustomButtonName, "Custom objects", "", false, "custom");
             if (LoadedMods().Any(mod => mod.Id == "join_spawn" && mod.Enabled)) Add(SpawnButtonName, "Spawn menu", "", false, "spawn");
             Add(EditorButtonName, "Settings / Binds / Themes", "", false, "settings");
             if (HankHudMod.Instance is not null) Add(ThemesButtonName, "Themes", "", false, "themes");
@@ -392,7 +434,8 @@ public sealed unsafe partial class LookAroundMod
             Add(DetachButtonName, "Detach both skis", "", false, "detach");
             if (Shared.Events is { } fun) Add(FunButtonName, "Fun overlays", fun.Enabled ? "ON" : "OFF", fun.Enabled, "fun");
             if (HankHudMod.Instance is { } hh) Add(HudButtonName, "HUD", hh.Enabled && hh.Show && !hh.Hidden ? "ON" : "OFF", hh.Enabled && hh.Show && !hh.Hidden, "hudonoff");
-            if (Shared.Main is { } ovl) Add(OverlayButtonName, "Banner overlays", ovl.Enabled ? "ON" : "OFF", ovl.Enabled, "overlay");
+            if (Shared.Main is { } ovl) Add(OverlayButtonName, "Mod trick banners", ovl.BannerOn ? "ON" : "OFF (game's)", ovl.BannerOn, "overlay");
+            if (Shared.Main is { } rbs) Add(MuteButtonName, "Banner sound", rbs.SoundMuted ? "OFF" : "ON", !rbs.SoundMuted, "mute");
             if (PadOverlayMod.Instance is { } pov) Add(PadOvButtonName, "Input visualizer", pov.Visible ? "ON" : "OFF", pov.Visible, "padov");
             if (cams is not null)
             {
@@ -416,7 +459,6 @@ public sealed unsafe partial class LookAroundMod
         else if (page == MenuPage.Settings)
         {
             title = "SETTINGS";
-            if (cams is not null) rows.Add(new(PadBtn.A, "Camera settings", "", false, highlight == "set:cam"));
             rows.Add(new(PadBtn.X, "Binds & buttons", "", false, highlight == "set:binds"));
             if (HankHudMod.Instance is { } hs) rows.Add(new(PadBtn.RB, "Theme", "", false, highlight == "set:theme", Value: hs.DisplayTheme));
             rows.Add(new(PadBtn.B, "Back", "", false, false));
@@ -425,12 +467,12 @@ public sealed unsafe partial class LookAroundMod
         {
             title = "CAMERA";
             var current = cams?.CurrentName ?? "Game camera";
-            foreach (var (button, camera) in new[] { (PovButtonName, "POV"), (FollowButtonName, "Follow cam"), (DroneButtonName, "Drone"), (DefaultButtonName, "Game camera") })
-                if (Parse(button) is { } b)
-                    rows.Add(new(b, camera, current == camera ? "ON" : "", true, highlight == "cam:" + camera));
-                else if (ParseKey(button) is { } kc)
-                    rows.Add(new(PadBtn.A, camera, current == camera ? "ON" : "", true, highlight == "cam:" + camera, HasIcon: false, Value: KeyLabel(kc)));
-            rows.Add(new(PadBtn.A, "Hold D-pad up: back to the game camera", "", false, false, HasIcon: false));
+            foreach (var camera in new[] { "POV", "Follow cam", "Drone", "Game camera" })
+                rows.Add(new(PadBtn.A, camera, current == camera ? "ON" : "", true, current == camera, HasIcon: false));
+            rows.Add(new(PadBtn.DpadUp, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.DpadUp, ""), (PadBtn.DpadDown, "choose the camera") }));
+            if (current != "Game camera") rows.Add(new(PadBtn.Y, "Edit Camera", "", false, highlight == "camedit", Small: true));
+            rows.Add(new(PadBtn.A, "Choose and go back to the game", "", false, false, Small: true));
+            rows.Add(new(PadBtn.B, "Quit (the previous camera comes back)", "", false, false, Small: true));
         }
         // Smaller window and text: the scale shrinks when the list is long so it always fits the screen.
         var units = 66f + 14f + rows.Sum(r => r.Small ? 40f : 62f);

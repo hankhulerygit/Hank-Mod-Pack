@@ -37,9 +37,13 @@ public sealed class RickBackflipMod : HankModPack.PackPart
     [Slider("Volume", 70, 0, 100, 1, Key = "volume", Section = "Sound")]
     public float Volume { get; private set; }
 
-    [Toggle("Trick banners", true, Key = "banner_on", Section = "Banners",
-        Tooltip = "Shows the name of every trick you land, with a sound, in an arcade style.")]
+    [Toggle("Trick banners", false, Key = "banner_on", Section = "Banners",
+        Tooltip = "Off (default): the game's own trick display is left alone. On: shows the name of every trick you land, with a sound, in an arcade style, and hides the game's trick list.")]
     public bool BannerOn { get; private set; }
+
+    [Toggle("Banners for all tricks (rails, slides)", true, Key = "banner_all", Section = "Banners",
+        Tooltip = "Also shows a banner for rails and slides ('Switch On - Slide - Front 90 Swap - 5050'), which the game never ends with 'Out' when you stay on. Off: only tricks that end cleanly. Short / Full name applies to all of them.")]
+    public bool BannerAll { get; private set; }
 
     [Toggle("Banner sound", true, Key = "banner_sound", Section = "Banners", Tooltip = "Three sounds, from simple to huge tricks.")]
     public bool BannerSound { get; private set; }
@@ -253,7 +257,7 @@ public sealed class RickBackflipMod : HankModPack.PackPart
         if (LogTricks && !t.IsUpdate) Log($"Trick: \"{name}\"" + (string.IsNullOrWhiteSpace(t.Details) ? "" : $" ({t.Details})"));
 
         ReloadRulesIfChanged();
-        if (name.EndsWith(" On", StringComparison.OrdinalIgnoreCase)) return; // encore sur un rail : pas posé
+        if (name.EndsWith(" On", StringComparison.OrdinalIgnoreCase)) { if (BannerAll) QueueBanner(name, t, false); return; } // encore sur un rail : pas posé (les évènements attendent, la bannière peut s'afficher)
         if (!t.IsUpdate) { try { Shared.Learned.Add(TrickCatalog.Core(name)); } catch { /* sans importance */ } }
         var rule = AllRules().FirstOrDefault(r => r.Matches(name));
         QueueBanner(name, t, rule is not null && (!string.IsNullOrWhiteSpace(rule.Gif) || !string.IsNullOrWhiteSpace(rule.Sound))); // an event with no file does not mute the banner sound
@@ -375,7 +379,7 @@ public sealed class RickBackflipMod : HankModPack.PackPart
                 ? MaxSeconds
                 : Math.Min(MaxSeconds, Math.Max(3, g.TotalMs / 1000.0));
         }
-        if (sound is not null) audio.Play(sound, (int)(rule.Volume ?? Volume), Log);
+        if (sound is not null && !SoundMuted) audio.Play(sound, (int)(rule.Volume ?? Volume), Log);
 
         Log($"Overlay \"{rule.Name}\" ({reason})");
     }
@@ -385,17 +389,20 @@ public sealed class RickBackflipMod : HankModPack.PackPart
     void QueueBanner(string name, TrickPerformed t, bool eventMatched)
     {
         if (!BannerOn) return;
-        if (IsRailInProgress(name)) return; // encore en train de grinder : on attend le nom complet, une fois descendu
+        var rail = IsRailInProgress(name);
+        if (rail && !BannerAll) return; // encore en train de grinder : on attend le nom complet, une fois descendu
+        // Un rail sans « Out » (on reste dessus) : on laisse 1,2 s de plus pour voir si le nom grandit encore.
+        var wait = (long)((Math.Min(SettleSeconds, 0.2f) + (rail ? 0.5f : 0f)) * Stopwatch.Frequency);   // the banner is quick (the crash check is for the events only)
         if (bannerPending is { } bp && bp.Seq == t.SequenceId)
         {
             // Mise à jour du même combo (nom complet d'un rail) : on garde le dernier nom et on repart pour le délai « sans crash ».
-            bannerPending = bp with { Name = name, EventMatched = bp.EventMatched || eventMatched, Due = Stopwatch.GetTimestamp() + (long)(SettleSeconds * Stopwatch.Frequency) };
+            bannerPending = bp with { Name = name, EventMatched = bp.EventMatched || eventMatched, Due = Stopwatch.GetTimestamp() + wait };
         }
         else if (t.IsUpdate && t.SequenceId == lastBannerSeq) return;
         else
         {
             lastBannerSeq = t.SequenceId;
-            bannerPending = (name, t.SequenceId, Stopwatch.GetTimestamp() + (long)(SettleSeconds * Stopwatch.Frequency), eventMatched);
+            bannerPending = (name, t.SequenceId, Stopwatch.GetTimestamp() + wait, eventMatched);
         }
         var shown = DisplayName(bannerPending!.Value.Name);
         var tier = TrickBanner.Tier(shown);
@@ -512,7 +519,7 @@ public sealed class RickBackflipMod : HankModPack.PackPart
             try
             {
                 trickRoots.Dispose();
-                gameTrickLists = Jibbers.Interop.Game.blo.Live().Select(z => z.Ptr).ToArray();
+                gameTrickLists = Jibbers.Interop.Game.buf.Live().Select(z => z.Ptr).ToArray();
                 foreach (var pointer in gameTrickLists) trickRoots.Keep(pointer);
                 if (gameTrickLists.Length > 0) LogOnce($"Game trick display found ({gameTrickLists.Length}): hidden while banners are on.");
             }
@@ -525,12 +532,30 @@ public sealed class RickBackflipMod : HankModPack.PackPart
             try
             {
                 if (Unity.IsNull(list)) continue;
-                var rect = new Jibbers.Interop.Game.blo(list).bbvr.Ptr;
+                var rect = new Jibbers.Interop.Game.buf(list).bibm.Ptr;
                 if (rect == 0 || Unity.IsNull(rect)) continue;
                 originalTricks.Hide(rect);
             }
             catch (Exception e) { LogOnce("Hide trick display: " + e.Message); hideCountdown = 600; }
         }
+    }
+
+    /// <summary>Quick action: banner / event sounds on or off (the "Banner sound" setting).</summary>
+    internal bool SoundMuted => !BannerSound;
+    internal void ToggleSoundMute()
+    {
+        var on = !BannerSound;
+        try { SetSetting("banner_sound", System.Text.Json.Nodes.JsonValue.Create(on)!); } catch (Exception e) { Log("Banner sound: " + e.Message); return; }
+        if (!on) try { audio.Stop(); } catch { }
+        Log("Banner sound " + (on ? "on" : "off") + " from the quick menu");
+    }
+
+    /// <summary>Quick action: the mod's trick banners on or off (off = the game's own trick display).</summary>
+    internal void ToggleBanners()
+    {
+        var on = !BannerOn;
+        try { SetSetting("banner_on", System.Text.Json.Nodes.JsonValue.Create(on)!); } catch (Exception e) { Log("Banners: " + e.Message); return; }
+        Log("Trick banners " + (on ? "on" : "off") + " from the quick menu");
     }
 
     void PlayBannerSound(int tier, bool eventMatched)

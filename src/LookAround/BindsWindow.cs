@@ -32,7 +32,7 @@ public sealed unsafe partial class LookAroundMod
     /// <summary>Favorite commands (not in the game's list, or with their arguments filled in): pinned at the top of "Favorites" / "Chat".</summary>
     static readonly (string Label, string Command)[] ExtraCommands =
     {
-        ("Builder Mode", "/login bob"), ("Ghost Menu", "ghost_menu"), ("Add Ghost", "add_ghost"),
+        ("Ghost Menu", "ghost_menu"), ("Add Ghost", "add_ghost"),
         ("Save map", "save_map"), ("FPS menu", "fps_menu"), ("Detach left ski", "detach left"), ("Detach right ski", "detach right"), ("Detach both skis", "detach left ; detach right"),
     };
 
@@ -416,7 +416,7 @@ public sealed unsafe partial class LookAroundMod
     {
         "menu_shortcuts" or "menu_set1" or "menu_set2" or "menu_set3" => 1,
         "menu_camera" or "menu_cam_pov" or "menu_cam_follow" or "menu_cam_drone" or "menu_cam_game" => 2,
-        "menu_hud" or "menu_hud_prev" or "menu_hud_next" or "menu_fun" or "menu_overlay" or "menu_padov" or "menu_themes" => 3,
+        "menu_hud" or "menu_hud_prev" or "menu_hud_next" or "menu_fun" or "menu_overlay" or "menu_mute" or "menu_padov" or "menu_themes" => 3,
         _ => 4,
     };
 

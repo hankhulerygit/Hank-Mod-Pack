@@ -28,6 +28,12 @@ static class HudThemes
             14, 0, 0, false, "#777777", "#111111", "#111111", "#FFFFFF", "#9FB4C8"),
         new("Black", Hex("#111111", .95f), Hex("#111111", .95f), None, 0, Hex("#000000", .35f), 0, -3, 6,
             14, 0, 0, false, "#9A9A9A", "#FFFFFF", "#FFFFFF", "#E8E8E8", "#3A3A3A"),
+        // The game's own look since the Steam release: an orange sticker with a thick black outline and black lettering (the KM/H badge).
+        new("Jibbers", Hex("#FF9A1F"), Hex("#FF9A1F"), Hex("#0B0B0B"), 5, Hex("#0B0B0B"), 4, -5, 0,
+            16, 0, 0, true, "#3A2205", "#0B0B0B", "#0B0B0B", "#FFD08A", "#0B0B0B"),
+        // The look of the game before the release (colours taken from a screenshot): translucent dark grey panel, white lettering, sage-green buttons (#77AEA1), amber dots (#FFBA00).
+        new("Jibbers (old)", Hex("#2E2E36", .74f), Hex("#2E2E36", .74f), None, 0, Hex("#000000", .25f), 0, -3, 6,
+            10, 0, 0, false, "#C4C4CC", "#FFFFFF", "#77AEA1", "#FFBA00", "#77AEA1"),
         new("Vaporwave", Hex("#1A0B3A", .94f), Hex("#1A0B3A", .94f), Hex("#01CDFE"), 4, Hex("#FF71CE"), 7, -7, 0,
             0, 0, 0, false, "#B967FF", "#01CDFE", "#05FFA1", "#FF71CE", "#01CDFE"),
         new("Cyberpunk", Hex("#0D0A1A", .95f), Hex("#0D0A1A", .95f), Hex("#FCEE0A"), 3, None, 0, 0, 0,

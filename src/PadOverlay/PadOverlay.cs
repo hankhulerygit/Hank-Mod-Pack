@@ -95,7 +95,9 @@ public sealed unsafe class PadOverlayMod : PackPart
     // What the replay editor changes (Input Visualizer tab) lives only until the replay ends: back in game, everything is as it was.
     string? rpColors, rpPosition; float? rpScale;
     string EffColors => InReplayNow ? rpColors ?? (ReplayColors != "Same as in game" ? ReplayColors : Colors) : Colors;
-    string EffPosition => InReplayNow ? rpPosition ?? (ReplayPosition != "Same as in game" ? ReplayPosition : Position) : Position;
+    string EffPosition => InReplayNow ? rpPosition ?? ReplayAutoPos(ReplayPosition != "Same as in game" ? ReplayPosition : Position, ReplayPosition == "Same as in game") : Position;
+    // The replay's own bar sits at the bottom of the screen and would hide the display: with "Same as in game" a bottom position moves to the top.
+    static string ReplayAutoPos(string p, bool auto) => auto ? p.Replace("Bottom", "Top") : p;
     float EffScale => InReplayNow ? rpScale ?? ReplayScale : ScalePercent;
     static bool Themed(string c) => c == "HUD theme" || c.StartsWith("Theme: ");
 
@@ -127,7 +129,7 @@ public sealed unsafe class PadOverlayMod : PackPart
         ImportPackSettings();
         // The replay's own Input Visualizer button raises this event each time it is pressed: we follow it (and replace the game's display).
         ToggleReplayInputVisualizer.Subscribe(_ => MainThread.Run(() => { replayOn = !replayOn; over = null; Log("Controller overlay: the replay's input visualizer is now " + (replayOn ? "on" : "off")); }));
-        EnterReplay.Subscribe(_ => MainThread.Run(() => { wantBeforeReplay = lastWant; over = null; replayOn = false; rpColors = rpPosition = null; rpScale = null; }));
+        EnterReplay.Subscribe(_ => MainThread.Run(() => { wantBeforeReplay = lastWant; over = null; replayOn = lastWant; rpColors = rpPosition = null; rpScale = null; }));
         ExitReplay.Subscribe(_ => MainThread.Run(() => { over = wantBeforeReplay; replayOn = false; rpColors = rpPosition = null; rpScale = null; }));
         ChangeScene.Subscribe(_ => MainThread.Run(() => { replayOn = false; rpColors = rpPosition = null; rpScale = null; }));
         EnvManager.UpdateMethod.Before((_, _) => Frame());
@@ -157,6 +159,8 @@ public sealed unsafe class PadOverlayMod : PackPart
 
     /// <summary>The game's input display: the root that holds all its button and stick visualizers (found through their classes, not their texts).</summary>
     readonly List<nint> visTr = new();   // the game's visualizers themselves, when their common root cannot be used
+
+    bool diagWant, diagGate;
 
     void ScanGame()
     {
@@ -232,11 +236,14 @@ public sealed unsafe class PadOverlayMod : PackPart
             if (Jibbers.Sdk.Input.IsDown(Jibbers.Sdk.Key.F1)) f1Until = Environment.TickCount64 + 800;
             var on = GameOn();
             var first = !followInit; followInit = true; if (first) gameWasOn = !on;
-            if (on != gameWasOn) { gameWasOn = on; { if (first || Environment.TickCount64 <= f1Until) { followOn = on; over = null; } }   // the game also flips it by itself (menus, pause, replay editor): only F1 counts
+            if (on != gameWasOn) { gameWasOn = on; { if (Environment.TickCount64 <= f1Until) { followOn = on; over = null; } }   // the game also flips it by itself (menus, pause, replay editor): only F1 counts
                 Log("Controller overlay: the game's input display is now " + (on ? "on" : "off")); }
             if (HideGame) HideGameDisplay();
             var want = over ?? (ShowMode == "Always" || Manual || followOn || (InReplayNow && replayOn));
-            if (!LoadGate.Open) want = false;   // not over the loading screen
+            var gateOpen = LoadGate.Open;
+            if (!gateOpen) want = false;   // not over the loading screen
+            if (want != diagWant || gateOpen != diagGate) { diagWant = want; diagGate = gateOpen; Log($"Controller overlay: want={want} (gate open={gateOpen}, manual={over}, mode={ShowMode}, game display on={on}, root={(root is null ? "none" : "built")})"); }
+            if (InReplayNow && Environment.TickCount64 > nextReplayDiag) { nextReplayDiag = Environment.TickCount64 + 3000; Log($"Controller overlay (replay): want={want} replayOn={replayOn} over={over} showMode={ShowMode} loaded={LoadGate.Open} root={(root is null ? "none" : rootShown ? "shown" : "hidden")} position={EffPosition} size={EffScale} colours={EffColors}"); }
             if (!InReplayNow) lastWant = want;
             if (!want) { if (root is not null) ShowRoot(false); return; }
 
@@ -275,7 +282,7 @@ public sealed unsafe class PadOverlayMod : PackPart
             ShowRoot(true);
             Update(pad);
         }
-        catch (Exception e) { if (frame % 600 == 1) Log("Controller overlay: " + e.Message); }
+        catch (Exception e) { if (frame % 600 == 1) Log("Controller overlay: " + e); }
     }
 
     unsafe void ShowRoot(bool shown)
@@ -311,7 +318,7 @@ public sealed unsafe class PadOverlayMod : PackPart
     sealed record BtnV(nint Ptr, nint Fill, Color Active, int Action, bool Rag, bool Tuck, float X);
     sealed record StickV(nint Ptr, nint[] Kids, float X) { public readonly float[] Range = new float[8]; }
     List<BtnV> gBtns = new(); List<StickV> gSticks = new();
-    long nextVis;
+    long nextVis, nextReplayDiag;
 
     // Only the field names that do not change between game versions are used (the others are obfuscated).
     void RefreshVisualizers()
@@ -322,7 +329,7 @@ public sealed unsafe class PadOverlayMod : PackPart
         try
         {
             gBtns = Jibbers.Interop.Game.InputButtonVisualizer.Live().Where(v => v.Ptr != 0 && !Unity.IsNull(v.Ptr))
-                .Select(v => new BtnV(v.Ptr, v.fill, v.activeColor, v.actionId, v.useRagdollState, v.ragdollStateTuck, Unity.Call<Vector3>(Unity.Transform(v.Ptr), "get_position").X)).ToList();
+                .Select(v => new BtnV(v.Ptr, v.fill, default(Color), v.actionId, v.useRagdollState, v.ragdollStateTuck, Unity.Call<Vector3>(Unity.Transform(v.Ptr), "get_position").X)).ToList();
             var rect = Unity.Class("UnityEngine.RectTransform");
             gSticks = Jibbers.Interop.Game.InputStickVisualizer.Live().Where(v => v.Ptr != 0 && !Unity.IsNull(v.Ptr))
                 .Select(v => new StickV(v.Ptr, Unity.GetComponentsInChildren(v.Ptr, rect, true).Where(r => r != 0 && r != Unity.Transform(v.Ptr)).Take(8).ToArray(),
@@ -338,8 +345,8 @@ public sealed unsafe class PadOverlayMod : PackPart
             if (b.Fill == 0 || Unity.IsNull(b.Fill)) return 0;
             if (Unity.Call<int>(b.Fill, "get_type") == 3) return Math.Clamp(Unity.Call<float>(b.Fill, "get_fillAmount"), 0, 1);   // an Image drawn as a filled bar
             var c = Unity.Call<Color>(b.Fill, "get_color");
-            var d = Math.Abs(c.R - b.Active.R) + Math.Abs(c.G - b.Active.G) + Math.Abs(c.B - b.Active.B);
-            return d < 0.15f && c.A > 0.3f ? 1 : 0;
+            // the release dropped activeColor: a held button is simply its fill being shown
+            return Unity.Call<bool>(b.Fill, "get_enabled") && c.A > 0.3f ? 1 : 0;
         }
         catch { return 0; }
     }
@@ -403,7 +410,7 @@ public sealed unsafe class PadOverlayMod : PackPart
     unsafe void Build(bool wantPad, PadArt.Art art, Pal palette, string sig)
     {
         var font = TextBanner.FindFont();
-        if (font == 0) return;
+        if (font == 0) { if (frame % 300 == 1) Log("Controller overlay: no game font found yet, the drawing waits"); return; }
         Teardown();
         OwnedGameObject? canvas = null;
         try

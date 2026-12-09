@@ -79,6 +79,16 @@ public sealed class PlayCamerasMod : PackPart
     public float FollowPull { get; private set; } = 30;
     [Slider("Hand-held shake %", 70, 0, 100, 5, Key = "cam_shake", Section = "Follow cam")]
     public float FollowShake { get; private set; } = 70;
+    [Slider("Shake speed", 1, 0.2, 4, 0.1, Key = "cam_shakespd", Section = "Follow cam", Tooltip = "How fast the hand-held movement is (0.5 = calm operator, 3 = nervous).")]
+    public float FollowShakeSpd { get; private set; } = 1;
+    [Slider("Shake: position %", 100, 0, 300, 5, Key = "cam_shakepos", Section = "Follow cam")]
+    public float FollowShakePos { get; private set; } = 100;
+    [Slider("Shake: aim %", 100, 0, 300, 5, Key = "cam_shakeaim", Section = "Follow cam")]
+    public float FollowShakeAim { get; private set; } = 100;
+    [Slider("Shake: tilt (degrees)", 0, 0, 15, 0.5, Key = "cam_shakeroll", Section = "Follow cam", Tooltip = "The horizon sways a little, like a hand-held camera.")]
+    public float FollowShakeRoll { get; private set; } = 0;
+    [Slider("Slow drift %", 0, 0, 100, 5, Key = "cam_drift", Section = "Follow cam", Tooltip = "The operator slowly loses and corrects the framing.")]
+    public float FollowDrift { get; private set; } = 0;
     [Slider("Relief: shake gets stronger with speed %", 60, 0, 100, 5, Key = "relief_shake", Section = "Follow cam")]
     public float ReliefShake { get; private set; } = 60;
     [Slider("Relief: bank into turns (degrees)", 10, 0, 30, 1, Key = "relief_bank", Section = "Follow cam",
@@ -232,12 +242,12 @@ public sealed class PlayCamerasMod : PackPart
     public bool LiveBool(string key) => Prop(key) is { } pi ? Convert.ToBoolean(pi.GetValue(this)) : GetBool(key);
     public string LiveString(string key) => Prop(key) is { } pi ? Convert.ToString(pi.GetValue(this)) ?? "" : GetString(key);
 
-    public void SetLive(string key, object value)
+    public void SetLive(string key, object value, bool push = true)
     {
         if (Prop(key) is not { } pi) return;
         pi.SetValue(this, Convert.ChangeType(value, pi.PropertyType));
         liveDirty.Add(key);
-        if (current != "") Push();
+        if (push && current != "") Push();
     }
 
     /// <summary>Writes the values changed with <see cref="SetLive"/> to the settings (Options > Mods).</summary>
@@ -320,13 +330,17 @@ public sealed class PlayCamerasMod : PackPart
             {
                 switch (s.Kind)
                 {
-                    case SettingKind.Toggle: SetLive(s.Key, n.GetValue<bool>()); break;
-                    case SettingKind.Choice: SetLive(s.Key, n.GetValue<string>()); break;
-                    default: SetLive(s.Key, Math.Clamp(n.GetValue<double>(), s.Min, s.Max)); break;
+                    case SettingKind.Toggle: SetLive(s.Key, n.GetValue<bool>(), false); break;
+                    case SettingKind.Choice: SetLive(s.Key, n.GetValue<string>(), false); break;
+                    default:
+                        var dv = n.GetValue<double>();
+                        if (double.IsFinite(dv)) SetLive(s.Key, Math.Clamp(dv, s.Min, s.Max), false);   // a NaN / infinite value in the file is ignored
+                        break;
                 }
             }
             catch { }
         }
+        if (current != "") Push();   // once, after all the values are in
         Log($"camera presets: loaded '{name}' ({cam})");
     }
 
@@ -385,6 +399,7 @@ public sealed class PlayCamerasMod : PackPart
                 p["cam_angle"] = (double)FollowAngle; p["cam_dist"] = (double)FollowDistance; p["cam_height"] = (double)FollowHeight;
                 p["cam_aim"] = (double)FollowAim; p["cam_focus"] = (double)FollowFocus; p["cam_react"] = (double)FollowReactivity;
                 p["cam_lead"] = (double)FollowLead; p["cam_pull"] = (double)FollowPull; p["cam_shake"] = (double)FollowShake;
+                p["cam_shakespd"] = (double)FollowShakeSpd; p["cam_shakepos"] = (double)FollowShakePos; p["cam_shakeaim"] = (double)FollowShakeAim; p["cam_shakeroll"] = (double)FollowShakeRoll; p["cam_drift"] = (double)FollowDrift;
                 p["x_speedshake"] = (double)ReliefShake; p["x_bank"] = (double)ReliefBank; p["x_fovkick"] = (double)ReliefFov;
                 break;
             default: // Drone

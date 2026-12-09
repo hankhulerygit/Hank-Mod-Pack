@@ -14,10 +14,10 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
 {
     /// <summary>One line of the panel. <paramref name="Badge"/> is a small pill on the right ("ON", "OFF", "ACTIVE"), empty for none.</summary>
     public readonly record struct Row(PadBtn Icon, string Label, string Badge, bool BadgeOn, bool Highlight,
-        bool HasIcon = true, string Value = "", float Bar = -1f, bool Small = false, IReadOnlyList<(PadBtn Icon, string Text)>? Legend = null, string Logo = "");
+        bool HasIcon = true, string Value = "", float Bar = -1f, bool Small = false, IReadOnlyList<(PadBtn Icon, string Text)>? Legend = null, string Logo = "", bool Red = false, bool Divider = false);
 
     // Layout, in canvas pixels at 100 %.
-    public const float PanelWidth = 560, Margin = 28, Pad = 20, HeaderHeight = 66, RowHeight = 62, IconHeight = 46, FootPad = 14;
+    public const float PanelWidth = 560, Margin = 28, Pad = 20, HeaderHeight = 84, RowHeight = 62, IconHeight = 46, FootPad = 14;
 
     OwnedGameObject? root;
     string signature = "";
@@ -32,19 +32,37 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
 
     /// <summary>Small hint panel: in the bottom corner (right or left side), without the D-pad picture and the title.</summary>
     public bool Compact { get; set; }
+    /// <summary>Compact panels only: centred at the bottom of the screen (CompactPos.Y = height above the bottom edge).</summary>
+    public bool CenterBottom { get; set; }
+    /// <summary>Compact panels only: own position from the bottom left corner (pixels); negative = the default corner spot.</summary>
+    public Vector2 CompactPos { get; set; } = new(-1, -1);
+    /// <summary>Compact panels only: on the left edge of the screen, vertically centred (CompactPos.X = distance from the edge).</summary>
+    public bool CenterLeft { get; set; }
 
     // Geometry of the last panel built (canvas units), so the mouse can be matched with a row.
-    float lastK = 1, lastW, lastH, lastLabelX; bool lastRight;
+    float lastK = 1, lastW, lastH, lastLabelX, lastShift; bool lastRight;
     readonly List<(float Y0, float Y1)> rowGeo = new();
 
     /// <summary>The row under the mouse: its index, the position along the row (0..1) and along its bar (0..1, clamped).</summary>
+    /// <summary>Whether the mouse is over this window (anywhere on it): the wheel only scrolls a mod window when the cursor is on it, not the game's own menu behind.</summary>
+    public bool Over(float screenX, float screenY)
+    {
+        if (root is null || !Pointer.Screen(out var sw, out var sh)) return false;
+        var s = Pointer.CanvasScale();
+        var cw = sw / s; var ch = sh / s;
+        var left = lastRight ? cw - Margin * lastK - lastW : Margin * lastK;
+        var top = ch / 2 - lastH / 2 + lastShift;   // the window can be moved up to sit above the HUD
+        var lx = screenX / s - left; var ly = (sh - screenY) / s - top;
+        return lx >= 0 && lx <= lastW && ly >= 0 && ly <= lastH;
+    }
+
     public (int Row, float Fx, float Bar)? HitTest(float screenX, float screenY)
     {
         if (root is null || rowGeo.Count == 0 || !Pointer.Screen(out var sw, out var sh)) return null;
         var s = Pointer.CanvasScale();
         var cw = sw / s; var ch = sh / s;
         var left = lastRight ? cw - Margin * lastK - lastW : Margin * lastK;
-        var top = ch / 2 - lastH / 2;
+        var top = ch / 2 - lastH / 2 + lastShift;   // the window can be moved up to sit above the HUD
         var lx = screenX / s - left; var ly = (sh - screenY) / s - top;
         if (lx < 0 || lx > lastW || ly < 0 || ly > lastH) return null;
         var bx = lastLabelX; var bw = lastW - lastLabelX - Pad * lastK - 12 * lastK;
@@ -62,7 +80,7 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
     /// <param name="look">The HUD theme to dress the panel in (null = the default dark panel).</param>
     public void Show(string title, IReadOnlyList<Row> rows, PadStyle style, float scalePercent, float opacityPercent, Look? look = null, float width = PanelWidth)
     {
-        var sig = $"{RightSide}|{Compact}|{title}|{style}|{scalePercent}|{opacityPercent}|{look?.Name}|{width}|" + string.Join(";", rows.Select(r => $"{r.Icon},{r.Label},{r.Badge},{r.BadgeOn},{r.Highlight},{r.HasIcon},{r.Value},{r.Bar:0.###},{r.Small},{(r.Legend is null ? "" : string.Join("/", r.Legend.Select(l => l.Icon + l.Text)))},{r.Logo}"));
+        var sig = $"{HankModPack.HankFonts.Current}|{RightSide}|{Compact}|{CenterBottom}|{CompactPos}|{CenterLeft}|{title}|{style}|{scalePercent}|{opacityPercent}|{look?.Name}|{width}|" + string.Join(";", rows.Select(r => $"{r.Icon},{r.Label},{r.Badge},{r.BadgeOn},{r.Highlight},{r.HasIcon},{r.Value},{r.Bar:0.###},{r.Small},{r.Red},{(r.Legend is null ? "" : string.Join("/", r.Legend.Select(l => l.Icon + l.Text)))},{r.Logo}"));
         if (root is not null && sig == signature && !Unity.IsNull(root.Target)) return;
 
         // Not more than one try per half second (the game's font is not always ready).
@@ -70,7 +88,7 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
         if (root is null && lastTry != 0 && Stopwatch.GetElapsedTime(lastTry, now).TotalSeconds < 0.5) return;
         lastTry = now;
 
-        var font = TextBanner.FindFont();
+        var font = HankModPack.HankFonts.Get();   // the chosen window font (the raw game font changed with whatever text the game had loaded)
         if (font == 0) return;
         Teardown();
         OwnedGameObject? canvas = null;
@@ -83,9 +101,14 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
         }
         catch (Exception e)
         {
-            Logger?.Invoke("quick menu: build failed: " + e.Message);
+            Logger?.Invoke($"quick menu: build failed with the theme '{look?.Name}': {e.Message}");
             canvas?.Dispose();
             Teardown();
+            if (look != null)   // a theme the panel cannot be dressed in: the default dark panel rather than nothing
+            {
+                try { canvas = OverlayCanvas.BuildRoot("HankModPack.QuickMenu"); Build(canvas, title, rows, style, scalePercent / 100f, Math.Clamp(opacityPercent / 100f, 0.2f, 1f), font, null, width); root = canvas; signature = sig; }
+                catch (Exception e2) { Logger?.Invoke("quick menu: build failed again: " + e2.Message); canvas?.Dispose(); Teardown(); }
+            }
         }
     }
 
@@ -121,13 +144,85 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
     static ButtonArt.Rgba Rgba(Color c, float a = -1) => new(c.R, c.G, c.B, a < 0 ? c.A : a);
     static Color Tint(string hex) => HudThemes.Hex(hex);
 
+    float yShift;
+    static PadBtn? TokenButton(string t) => t switch
+    {
+        "A" => PadBtn.A, "B" => PadBtn.B, "X" => PadBtn.X, "Y" => PadBtn.Y, "L1" => PadBtn.LB, "R1" => PadBtn.RB, "L2" => PadBtn.LT, "R2" => PadBtn.RT, "L3" => PadBtn.L3, "R3" => PadBtn.R3,
+        "LS" => PadBtn.LeftStick, "RS" => PadBtn.RightStick, "DPAD" => PadBtn.DpadDown, "UP" => PadBtn.DpadUp, "DOWN" => PadBtn.DpadDown, "LEFT" => PadBtn.DpadLeft, "RIGHT" => PadBtn.DpadRight, _ => null,
+    };
+
+    /// <summary>A value written with button tokens ("hold {L2} + {LS}"): the tokens are drawn as the controller's button pictures (never as letters), the rest as text, all right-aligned at <paramref name="right"/>.</summary>
+    void ValueWithPictures(OwnedGameObject panel, string value, nint font, PadStyle style, float k, float right, float y, float rh, Color col)
+    {
+        var parts = new List<(PadBtn? Btn, string Text)>(); var i = 0;
+        while (i < value.Length)
+        {
+            var a = value.IndexOf('{', i);
+            if (a < 0) { parts.Add((null, value[i..])); break; }
+            if (a > i) parts.Add((null, value[i..a]));
+            var b = value.IndexOf('}', a); if (b < 0) { parts.Add((null, value[a..])); break; }
+            parts.Add((TokenButton(value[(a + 1)..b]), "")); i = b + 1;
+        }
+        var ih = 34 * k; var iw = ih * 2; var sz = 26 * k; var x = right;
+        for (var n = parts.Count - 1; n >= 0; n--)
+        {
+            var (btn, text) = parts[n];
+            if (btn is { } bt)
+            {
+                x -= iw; var iy = y + (rh - ih) / 2;
+                Picture(panel, Icon(bt, style), x, iy, iw, ih);
+                var (lt, lc) = ButtonArt.Label(bt, style);
+                if (lt.Length > 0) Text(panel, lt, font, lt.Length switch { 1 => 22f, 2 => 18f, 3 => 14f, _ => 11f } * k, new Color(lc.R, lc.G, lc.B, 1), "Midline", x, iy, iw, ih, bold: true);
+                x -= 4 * k;
+            }
+            else if (text.Trim().Length > 0)
+            {
+                var tw = text.Length * sz * 0.5f; x -= tw;
+                Text(panel, text.Trim(), font, sz, col, "MidlineRight", x - 6 * k, y, tw + 12 * k, rh, bold: true);
+            }
+            else x -= 6 * k;
+        }
+    }
+
+    /// <summary>How many full rows a side window can show at this scale without covering the game's HUD at the bottom (spawnpoint window / speed) nor running off the top.</summary>
+    public static int FitRows(float scalePercent, bool rightSide, int smallRows, int min, int max)
+    {
+        try
+        {
+            var k = Math.Max(0.35f, scalePercent / 100f);
+            var hudK = (HankModPack.HankHudMod.Instance?.ScalePercent ?? 100f) / 100f;
+            var reserve = (rightSide ? 130f : 170f) * Math.Max(hudK, 0.6f);
+            var avail = RickBackflip.ScreenLayout.CanvasSize().Height - reserve - 24f;
+            var rows = (int)Math.Floor((avail / k - HeaderHeight - FootPad - smallRows * 40f) / RowHeight);
+            return Math.Clamp(rows, min, max);
+        }
+        catch { return min; }
+    }
+
     void Build(OwnedGameObject canvas, string title, IReadOnlyList<Row> rows, PadStyle style, float k, float opacity, nint font, Look? look, float baseWidth)
     {
-        const float SmallHeight = 40;
+        const float SmallHeight = 40, DividerHeight = 30;
         var w = baseWidth * k;
         var hdr = Compact ? 6f : HeaderHeight;
         var total = hdr + FootPad;
-        foreach (var r in rows) total += r.Small ? SmallHeight : RowHeight;
+        foreach (var r in rows) total += (r.Small ? SmallHeight : RowHeight) + (r.Divider ? DividerHeight : 0f);
+        // Side panels never hide the HUD at the bottom (spawnpoint window on the left, speed on the right) nor run off the top: when the rows do not fit
+        // between the two, the whole window is scaled down so every row stays visible.
+        yShift = 0;
+        if (!Compact)
+        {
+            try
+            {
+                var hudK = (HankModPack.HankHudMod.Instance?.ScalePercent ?? 100f) / 100f;
+                var reserve = (RightSide ? 130f : 170f) * Math.Max(hudK, 0.6f);
+                var canvasH = RickBackflip.ScreenLayout.CanvasSize().Height;
+                var avail = canvasH - reserve - 24f;
+                if (total * k > avail) k = Math.Max(0.35f, avail / total);
+                w = baseWidth * k;
+                yShift = (reserve - 24f) / 2f;   // centred in the free band above the HUD
+            }
+            catch { }
+        }
         var h = total * k;
 
         // Colours: the HUD theme when there is one, else the default dark panel.
@@ -150,12 +245,12 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
         UnityProperties.Set(raw, "set_raycastTarget", false);
         Unity.Call(raw, "set_texture", panelTex);
         var rect = Unity.Call(raw, "get_rectTransform");
-        var anchor = new Vector2(RightSide ? 1 : 0, Compact ? 0f : 0.5f);
+        var anchor = new Vector2(Compact && CenterBottom ? 0.5f : RightSide ? 1 : 0, Compact && !CenterLeft ? 0f : 0.5f);
         UnityProperties.Set(rect, "set_anchorMin", anchor);
         UnityProperties.Set(rect, "set_anchorMax", anchor);
         UnityProperties.Set(rect, "set_pivot", anchor);
-        UnityProperties.Set(rect, "set_anchoredPosition", new Vector2(Compact ? (RightSide ? -6f : 6f) : RightSide ? -Margin * k : Margin * k, Compact ? 6f : 0));
-        lastK = k; lastW = w; lastH = h; lastRight = RightSide; lastLabelX = Pad * k + 4 * k; rowGeo.Clear();
+        UnityProperties.Set(rect, "set_anchoredPosition", Compact && CenterLeft ? new Vector2(Math.Max(6f, CompactPos.X), 0) : Compact && CenterBottom ? new Vector2(0, Math.Max(6f, CompactPos.Y)) : Compact && CompactPos.X >= 0 ? CompactPos : new Vector2(Compact ? (RightSide ? -6f : 6f) : RightSide ? -Margin * k : Margin * k, Compact ? 6f : yShift));
+        lastK = k; lastW = w; lastH = h; lastShift = Compact ? 0f : yShift; lastRight = RightSide; lastLabelX = Pad * k + 4 * k; rowGeo.Clear();
         UnityProperties.Set(rect, "set_sizeDelta", new Vector2(w, h));
         panel.AttachTo(canvas.Transform);
 
@@ -163,20 +258,27 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
         var iconH = IconHeight * k;
         if (!Compact)
         {
-            Picture(panel, Icon(PadBtn.DpadDown, style), Pad * k - 6 * k, 10 * k, iconH * 2 * 0.7f, iconH * 0.7f);
-            Text(panel, title, font, 27 * k, titleColor, "MidlineLeft", Pad * k + 62 * k, 8 * k, w - 2 * Pad * k - 62 * k, 44 * k, bold: true);
+            Picture(panel, Icon(PadBtn.DpadDown, style), Pad * k - 6 * k, 20 * k, iconH * 2 * 0.7f, iconH * 0.7f);
+            Text(panel, title, font, 44 * k, titleColor, "MidlineLeft", Pad * k + 62 * k, 14 * k, w - 2 * Pad * k - 62 * k, 60 * k, bold: true);
         }
 
         var yy = hdr * k;
         foreach (var row in rows)
         {
             var rh = (row.Small ? SmallHeight : RowHeight) * k;
+            if (row.Divider)
+            {   // a thin line between two groups of rows, with room above and below it
+                var lh = Math.Max(2f, 3 * k); var lw = w - 2 * Pad * k;
+                var line = Own(HudArt.MakeTexture(ButtonArt.RenderRounded((int)lw, (int)lh, lh / 2, new ButtonArt.Rgba(valueColor.R, valueColor.G, valueColor.B, 0.55f), new ButtonArt.Rgba(1, 1, 1, 0f), 0f), (int)lw, (int)lh));
+                Picture(panel, line, Pad * k, yy + (DividerHeight * k - lh) / 2, lw, lh);
+                yy += DividerHeight * k;
+            }
             var y = yy;
             yy += rh;
             rowGeo.Add((y, y + rh));
-            if (row.Highlight)
+            if (row.Highlight || row.Red)
             {
-                var hl = Own(HudArt.MakeTexture(ButtonArt.RenderRounded((int)(w - 20 * k), (int)(rh - 6 * k), 14 * k, accent with { A = 0.55f * opacity }, new ButtonArt.Rgba(1, 1, 1, 0.5f), 2f),
+                var hl = Own(HudArt.MakeTexture(ButtonArt.RenderRounded((int)(w - 20 * k), (int)(rh - 6 * k), 14 * k, row.Red ? new ButtonArt.Rgba(0.85f, 0.1f, 0.1f, 0.6f * opacity) : accent with { A = 0.55f * opacity }, new ButtonArt.Rgba(1, 1, 1, 0.5f), 2f),
                     (int)(w - 20 * k), (int)(rh - 6 * k)));
                 Picture(panel, hl, 10 * k, y + 3 * k, w - 20 * k, rh - 6 * k);
             }
@@ -228,7 +330,7 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
                     if (text.Length > 0)
                     {
                         var tw = (text.Length * 11 + 10) * k;
-                        Text(panel, text, font, 20 * k, dimColor, "MidlineLeft", lx, y, tw, rh, bold: false, fit: true);
+                        Text(panel, text, font, 26 * k, dimColor, "MidlineLeft", lx, y, tw, rh, bold: true, fit: true);
                         lx += tw + 6 * k;
                     }
                 }
@@ -238,12 +340,14 @@ internal sealed unsafe class QuickMenuOverlay : IDisposable
             var badgeW = row.Badge.Length > 0 ? 92 * k : 0;
             var valueW = row.Value.Length > 0 ? Math.Clamp((row.Value.Length * 17 + 24) * k, 90 * k, w * 0.5f) : 0;
             if (row.Small)
-                Text(panel, row.Label, font, 21 * k, dimColor, "MidlineLeft", labelX, y, w - labelX - Pad * k, rh, bold: false, fit: true);
+                Text(panel, row.Label, font, 28 * k, dimColor, "MidlineLeft", labelX, y, w - labelX - Pad * k, rh, bold: true, fit: true);
             else
-                Text(panel, row.Label, font, 33 * k, textColor, "MidlineLeft", labelX, y, w - labelX - Pad * k - badgeW - valueW - 10 * k, rh, bold: false, fit: true);
+                Text(panel, row.Label, font, 40 * k, row.Red ? new Color(1f, 0.85f, 0.85f, 1f) : textColor, "MidlineLeft", labelX, y, w - labelX - Pad * k - badgeW - valueW - 10 * k, rh, bold: true, fit: true);
 
-            if (row.Value.Length > 0)
-                Text(panel, row.Value, font, 29 * k, row.Highlight ? new Color(1, 1, 1, 1) : valueColor, "MidlineRight", w - Pad * k - valueW, y, valueW, rh, bold: true, fit: true);
+            if (row.Value.Length > 0 && row.Value.Contains('{'))
+                ValueWithPictures(panel, row.Value, font, style, k, w - Pad * k, y, rh, row.Highlight ? new Color(1, 1, 1, 1) : valueColor);
+            else if (row.Value.Length > 0)
+                Text(panel, row.Value, font, 34 * k, row.Highlight ? new Color(1, 1, 1, 1) : valueColor, "MidlineRight", w - Pad * k - valueW, y, valueW, rh, bold: true, fit: true);
 
             if (row.Bar >= 0)
             {

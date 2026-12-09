@@ -109,6 +109,10 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
         Tooltip = "You spawn facing their direction of travel and with their speed.")]
     public bool CopyMotion { get; private set; }
 
+    [Toggle("D-pad up respawn: the game's normal speed", true, Key = "dpad_base_speed", Section = "Position",
+        Tooltip = "When you respawn with D-pad up while a player is chosen, you come back at their position but with the game's own spawn speed and angle (their speed and angle are not copied).")]
+    public bool DpadBaseSpeed { get; private set; }
+
     [Toggle("Spectator camera on players", true, Key = "spectate", Section = "Position",
         Tooltip = "While the panel is open, the camera follows the highlighted player (spectator view).")]
     public bool Spectate { get; private set; }
@@ -156,9 +160,10 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
 
     // Le vrai appel de placement du skieur (position, rotation, vitesse optionnelle) : on y impose la vitesse et le cap.
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    delegate void PlaceFn(nint self, nint position, nint rotation, nint velocity, byte flag, nint methodInfo);
+    delegate void PlaceFn(nint self, nint position, nint rotation, nint velocity, int flag, nint methodInfo);
     Detour<PlaceFn>? placeDetour;
     Vector3 overrideVelocity;
+    long lastDpadUp;
     float? overrideYaw;
     long overrideUntil;
     int placeLogs;
@@ -221,7 +226,7 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
         spawnDetour.Enable();
         try
         {
-            placeDetour = Jibbers.Interop.Game.RagdollSpawner.eub_Method.Detour<PlaceFn>(Place);
+            placeDetour = Jibbers.Interop.Game.RagdollSpawner.fte_Method.Detour<PlaceFn>(Place);
             placeDetour.Enable();
         }
         catch (Exception e) { Log("placement du skieur non intercepté : " + e.Message); }
@@ -229,7 +234,7 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
 
     // ===================== Spawn =====================
 
-    unsafe void Place(nint self, nint position, nint rotation, nint velocity, byte flag, nint methodInfo)
+    unsafe void Place(nint self, nint position, nint rotation, nint velocity, int flag, nint methodInfo)
     {
         try
         {
@@ -305,7 +310,16 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
         if (!touched.Any(t => t.Spawn.Target == spawn))
             touched.Add((new GameRef(spawn), point.Position, raw.rotation, raw.velocity));
         point.Position = target;
-        if (CopyMotion)
+        var quick = DpadBaseSpeed && lastDpadUp != 0 && Stopwatch.GetTimestamp() - lastDpadUp < Stopwatch.Frequency * 2;
+        if (quick)
+        {
+            // A respawn from D-pad up: at their position, but the game's own speed and angle (the spawn point goes back to what the game had).
+            var orig = touched.First(t => t.Spawn.Target == spawn);
+            raw.rotation = orig.Rotation; raw.velocity = orig.Velocity;
+            overrideUntil = 0; overrideYaw = null;
+            Log("Respawn (D-pad up) : vitesse et cap du jeu, position près du joueur choisi.");
+        }
+        else if (CopyMotion)
         {
             if (heading is { } h)
             {
@@ -405,6 +419,7 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
         if (!Input.GameFocused || Input.Typing)
             return;
         bool Pressed(PadButton b) => b != PadButton.None && (held & b) == b && (before & b) != b;
+        if (Pressed(PadButton.DpadUp)) lastDpadUp = Stopwatch.GetTimestamp();   // the game respawns on D-pad up: Move() then knows this respawn came from it
 
                 if (page == Page.Closed)
             return;
@@ -531,8 +546,8 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
 
     static float WrapAngle(float a)
     {
-        while (a > 180) a -= 360;
-        while (a < -180) a += 360;
+        if (!float.IsFinite(a)) return 0f;
+        if (a > 180f || a < -180f) { a %= 360f; if (a > 180f) a -= 360f; else if (a < -180f) a += 360f; }
         return a;
     }
 

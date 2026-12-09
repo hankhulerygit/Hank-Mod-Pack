@@ -1,5 +1,171 @@
 # Hank Mod Pack changelog
 
+## 2.2 (last fixes)
+- Winch in the replay: the handle appears in the hand only where the rider really held the rope (the first moments of a grab are no longer recorded and the position match is tighter), so it is not "already held" at the start of the clip.
+- Object edit window: wider, with a thin line and some room between the groups of rows (actions / attach / model / winch or light / delete), and slightly smaller row text so fewer labels get squeezed.
+- Object controls window: the buttons are drawn as the controller's pictures (sticks, R1 / L1, L2, D-pad, Cross) instead of letters. Windows can now write button pictures inside any value ({L2}, {LS}, {DPAD}...).
+- Windows: the title ("QUICK MENU", "OBJECT CONTROLS"...) is bigger and sits lower, no longer cut at the top edge. The tiny "In hand: ..." line of the object controls is removed.
+- Answering the counting question no longer closes the update message (the answer is shown in the yellow panel itself); the update message stays until a menu opens or Circle is pressed (it used to disappear after 25 s); Circle closes the counting question and the update message together.
+
+## 2.2
+Public release 2.2: it includes everything listed below (the entries below are the development history).
+
+## 2.5.8
+- "Menu size %" (Quick menu settings) goes down to 15 % (was 30 %) and now also sizes the replay effects window, so every window of the mod can be made smaller (or bigger).
+
+## 2.5.7
+- Custom objects: an object that carries others now lists them ("Objects attached to this one"). New "Attach objects to this one": aim at an object (it glows), Cross / click attaches it (as many as you want), Triangle detaches it, Circle leaves.
+
+- The "Builder Mode" command (/login bob) is removed from the quick menu, from the list of commands to choose from, from the starting shortcuts, and from the favorites and shortcut sets already saved.
+
+## 2.5.6
+- Custom objects: while you browse the object list ("Choose another object"), the object shown in your hand is highlighted in the game.
+
+## 2.5.5
+- Custom objects: the edit window and the object list show as many rows as fit on the screen above the game's HUD (they were limited to 10 / 9), so long lists need less scrolling.
+
+## 2.5.4
+- Drone mode has a third choice: "Static, watches the rider". The drone stays where it is, and its camera view, model and light turn to follow the player. Cycle: Static / Static, watches the rider / Follows the rider.
+
+## 2.5.3
+- Quick menu and the other panels: the lettering is bigger (rows 35 -> 46, values, small rows, title) to match the game's writing. Long texts still shrink to fit their box.
+
+## 2.5.2
+- The window font is Lacquer by default, to go with the Jibbers theme (a font already chosen is kept).
+
+## 2.5.1
+- Custom objects, "Choose another object" list: D-pad left / right changes folder (the list showed only the Winch folder, so only the tow rope could be picked), up / down changes object. The folder name is shown in the list.
+
+## 2.5.0
+- The "Do you like the Hank Mod Pack?" message (R2 / L2 likes) is gone, with the likes / dislikes badges and the README text about them. Only the opt-in user count remains.
+
+## 2.4.9
+- Counting question: L1 / LB (refuse) on the left, R1 / RB (accept) on the right; the yellow panel has a black outline.
+
+## 2.4.8
+- Custom objects: the menu always opens on the Winch folder, with the winch first (it opened on Tools, which only has the drone).
+- A placed / static drone starts with the Hank skin instead of the simple drone.
+
+## 2.4.7
+- The small "quick menu" reminder is built again every time it is missing or the theme changed (it could stay absent after one failed build, e.g. with the Jibbers theme), and falls back to the default dark panel if a theme cannot dress it. A failure is logged ("quick menu: build failed with the theme ...").
+
+## 2.4.6
+- The small "quick menu" reminder stays hidden while any window is open (themes, custom objects, mods, binds, shortcuts, layouts) and comes back when the last one is closed.
+
+## 2.4.5
+- "Jibbers (old)" theme: colours taken from a screenshot of the old game (translucent dark grey panel, sage-green accent, amber dots).
+- The HUD theme is "Jibbers" (the current game look) by default (a theme already chosen is kept).
+
+## 2.4.4
+- Quick menu and the other windows: the row texts are bold and a little bigger, like the game's own writing.
+
+## 2.4.3
+- The counting question opens as soon as the game starts, together with the update message, as a yellow panel at the bottom centre of the screen (its own panel: it no longer replaces the update message). No more mention of likes in its text; "Circle to close" is drawn with the button icons.
+
+## 2.4.2
+- README: the counting explanation and the download / users / likes badges are now at the very top.
+
+## 2.4.1
+- The counting question is back in the menu at launch (R1 / RB accept, L1 / LB refuse), with the button names drawn on the icons again (they were empty boxes). It replaces the Discord feedback message.
+
+## 2.4.0
+- Custom objects: the winch now has its own "Winch" folder (the built-in winch is first in it; the Tools folder keeps only the drone).
+- Any model put in a folder named "Winch" (next to the other category folders) is placed as a winch: the tow rope is attached to it. In its edit window, "Rope point" sideways / height / forward move where the rope leaves the model (an orange ball shows it), and "Rope point: where I look" puts it where the camera aims. The point is saved in layouts and copied by Duplicate.
+- Custom objects: new "Hue shift (deg)" row turns the colours of the model around the colour wheel (Triangle resets to 0). Saved in layouts and copied by Duplicate.
+
+## 2.3.16
+- FX timeline: effect keyframes can be placed on every frame. A keyframe is now "under the playhead" only on its exact frame (it used to be within ~0.2 % of the clip, about 100 frames on a long one, so Square edited the nearby keyframe instead of creating one).
+
+## 2.3.15
+- Replay effects window: Triangle on "Keyframes settings" / "Delete keyframe" / "Delete ALL keyframes" deletes the effects keyframe at the playhead (it did nothing there).
+
+## 2.3.14
+- Replay effects and object windows: a click lands on the right row again (the windows moved up above the HUD were hit-tested as if they were centred).
+- Esc goes back one level in the replay effects window (like Backspace).
+
+## 2.3.13
+- Replay: the F3 menu (Weather / Lights options) is opened automatically more reliably: a missing recorder no longer stops the search for it, and if nothing was read the mod tries again (up to 4 times).
+
+## 2.3.12
+- The mouse wheel only scrolls a mod window (replay effects, object windows) while the cursor is over it, so scrolling the game's own menu no longer scrolls the mod's.
+
+## 2.3.11
+- The "Jibbers" and "Jibbers (old)" HUD themes (and their "no background" twins) can be kept: they were missing from the setting's list, so the choice jumped back to another theme.
+
+## 2.3.10
+- The "quick menu" reminder moves to the left edge of the screen, vertically centred (it overlapped the HUD at the bottom).
+
+## 2.3.9
+- The counting question, the likes / dislikes and the GitHub counters are removed. A small message at the bottom of the screen, a few seconds after the launch, invites you to give feedback on the mod's Discord.
+
+## 2.3.8
+- The counting question and the README say that the totals (users who accepted, likes, dislikes) are shown publicly on the GitHub page.
+
+## 2.3.7
+- FX timeline drag: the pause between two seeks now follows what a seek costs (at least 3x its duration), and the log gets a line "drag on the FX timeline: N seeks, X ms each" to measure it.
+
+## 2.3.6
+- Placed drone (object dropper) is visible: its model is built and shown while the objects menu is open. New row "Drone mode": Static or Follows the rider.
+- Replay: "Place a static drone light" puts the drone 6 m ahead of the camera (the camera used to be inside the model).
+- Mouse wheel scrolls the rows of the object windows (list, edit, layouts) and of the replay effects window.
+- The counting question shows the R1 / L1 button pictures instead of text.
+
+## 2.3.5
+- The "can I count you?" question is asked in the game's menu, a few seconds after the launch (R1 accept / L1 refuse), instead of 45 seconds into a map.
+
+## 2.3.4
+- The "quick menu" reminder at the bottom left is twice as big and readable.
+
+## 2.3.3
+- Winch: in a replay, the rope is no longer shown held at the start of the clip when you grabbed it later on.
+- Replay editor, Drone tab: "Place a drone light" and "Place a static drone light" are the first rows. Placing a static drone no longer brings back a second drone that flies with the rider (the game drone's own keyed settings were restored as a drone light).
+- Custom objects: the object list, the edit window and the layouts window work with the mouse like the replay editor's (click a row; left / right part of a row = less / more, held it repeats).
+- Replay shortcuts window: the text fits again (split into more rows).
+
+## 2.3.2
+- The game's own trick display is left alone by default: the mod's trick banners are now OFF until you switch them on.
+- Quick actions: "Mod trick banners" switches the banners on / off (off = the game's display), "Banner sound" switches their sound on / off. Both are real settings, so they are kept between sessions.
+
+## 2.3.1
+- FX timeline: clicking a keyframe opens the effects window on that keyframe's own tab (Drone, Lights...) instead of the list of all categories.
+
+## 2.3.0
+- The drone can be placed from the object dropper (Custom objects > Tools > Drone): move, turn and place it like any object, and set it from its edit window with the same rows as the replay editor's static drone (model, texture, light, shadows, blink, sway...). While the objects menu is open the drone stays perfectly still (no sway, no aiming at the rider, no spinning rotors); back in the game it behaves as set. It is not saved in layouts and cannot be attached to another object.
+
+## 2.2.3
+- Object edit window: "Edit/move this object" is the first row.
+
+## 2.2.2
+- R2 while you move an object (or hold a new one) puts it down where it is and opens its edit window, like selecting an object by aiming at it.
+
+## 2.2 (last fixes)
+- Object edit window: hold D-pad up / down to go through the rows; L2 makes it faster (as it already does for the values).
+
+## 2.2.0
+- Attach an object to another: in an object's edit window, "Attach to (list)" picks the parent from the placed objects (press to attach), "Attach to (click it in the game)" lets you fly around and click the object (it glows) it should be attached to, and "Detach" frees it. Once attached, moving, turning or resizing the parent carries the other object along (lights included); moving the attached object by itself changes its place on the parent. Saved layouts remember the attachments. The winch cannot be attached.
+
+## 2.1.2
+- Custom objects are listed by the folder they are in (Custom Objects\\<folder>\\<object>): LB / RB changes folder in the object dropper. The built-in objects are sorted into Light (Worklight, Lantern, Glowstick, Portable Light, Flood Light), Wood (benches, palette), Props (telephone booth, dumpster, boat, Dodge Challenger) and Rails (Flatrail); the winch is in Tools. Objects you add outside a folder are in "Other". Objects already installed are moved into their folder (nothing else is touched), so make your own folders (Light, Props, Wood...) and drop your objects in them.
+- Side windows (object lists, edit windows...) are scaled down when needed so every row stays visible, and they stay above the HUD at the bottom (left and right).
+
+## 2.1.1
+- Custom objects: a light can now be moved much further from its object (sideways / forward up to 50 m, height from -50 to 100 m, in 0.1 m steps).
+
+## 2.1.0
+- Optional, asked once in game: R1 lets the pack count you (one anonymous +1, only to know roughly how many people use it), L1 refuses and it never asks again. Then R2 = like, L2 = dislike. Downloads, users, likes and dislikes are shown as badges on the GitHub page.
+- New themes: "Jibbers" (the game's orange sticker look since the Steam release) and "Jibbers (old)" (the look before the release).
+- The "quick menu" pill is in the bottom left corner of the screen and uses the chosen theme; the HUD's spawnpoint window sits just above it.
+- Replay: the hint of the effects timeline no longer runs out of its window (two lines).
+- Replay: dragging an effect keyframe or the FX timeline is smooth (the game is asked to seek at most about every 90 ms, and once more when you let go).
+- Quick action "Mute banner sound": silences the banner overlays' sound (the animation stays); set its button in Settings > Buttons.
+- Input Visualizer: more detail in the log (why it is or is not shown).
+
+## 2.0.2
+Works with Steam build 27195833 of Jibbers (the game's update re-shuffled its internal names, which stopped the pack: banners, replay editor effects and the HUD hooks threw errors). Rebuilt against the updated modloader.
+
+## 2.0.1
+Works with the Steam release of Jibbers (app 4314170): the pack is built against the updated modloader bindings, and the game classes it reaches by name (colliders, rails, replay bar, pad overlay) are remapped. The Winch no longer follows the clothes (not possible with the game's cloth). Join Spawn's placement call follows the game's new signature.
+
 ## 2.0.0
 Hank Mod Pack 2.0: Object Dropper (objects already included, layouts per map, blocked online), colliders (Object / Rail / Box, created once then saved with the layout), Tow rope (Winch), Lights (Free Light, Drone Light, saved sets, lights that stay lit), Drone (the game's drone, Drone view), camera list, Hank Object Importer, mod folder with a README in every folder. Same code as 1.9.282.
 

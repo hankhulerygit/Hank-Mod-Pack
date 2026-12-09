@@ -28,13 +28,13 @@ public sealed class HankHudMod : PackPart
     [Toggle("Hide the HUD completely", false, Key = "hidden", Tooltip = "Hides the two windows AND keeps the game's own HUD hidden, so nothing of the HUD shows while playing. Also switched from the quick menu (D-pad down + L2). Menus and windows still show.")]
     public bool Hidden { get; private set; }
 
-    [Choice("HUD theme", "White", "White", "White (no background)", "Black", "Black (no background)", "Vaporwave", "Vaporwave (no background)", "Cyberpunk", "Cyberpunk (no background)", "Terminal", "Terminal (no background)", "Ice", "Ice (no background)", "Arcade", "Arcade (no background)", "Rounded", "Rounded (no background)", "Hip Hop", "Hip Hop (no background)", "Freestyle", "Freestyle (no background)", "Graffiti", "Graffiti (no background)", "Sunset", "Sunset (no background)", "Ocean", "Ocean (no background)", "Lava", "Lava (no background)", "Forest", "Forest (no background)", "Candy", "Candy (no background)", "Gold", "Gold (no background)", "Midnight", "Midnight (no background)", "Sakura", "Sakura (no background)", "Steel plate", "Steel plate (no background)", "Wood", "Wood (no background)", "Wool", "Wool (no background)", "Winter", "Winter (no background)", "Summer", "Summer (no background)", "X Games", "X Games (no background)", "SLVSH", "SLVSH (no background)", "Skis", "Skis (no background)", "Toxic", "Toxic (no background)", "Text only",
+    [Choice("HUD theme", "Jibbers", "White", "White (no background)", "Black", "Black (no background)", "Jibbers", "Jibbers (no background)", "Jibbers (old)", "Jibbers (old) (no background)", "Vaporwave", "Vaporwave (no background)", "Cyberpunk", "Cyberpunk (no background)", "Terminal", "Terminal (no background)", "Ice", "Ice (no background)", "Arcade", "Arcade (no background)", "Rounded", "Rounded (no background)", "Hip Hop", "Hip Hop (no background)", "Freestyle", "Freestyle (no background)", "Graffiti", "Graffiti (no background)", "Sunset", "Sunset (no background)", "Ocean", "Ocean (no background)", "Lava", "Lava (no background)", "Forest", "Forest (no background)", "Candy", "Candy (no background)", "Gold", "Gold (no background)", "Midnight", "Midnight (no background)", "Sakura", "Sakura (no background)", "Steel plate", "Steel plate (no background)", "Wood", "Wood (no background)", "Wool", "Wool (no background)", "Winter", "Winter (no background)", "Summer", "Summer (no background)", "X Games", "X Games (no background)", "SLVSH", "SLVSH (no background)", "Skis", "Skis (no background)", "Toxic", "Toxic (no background)", "Text only",
         Key = "theme", Tooltip = "Colours and shape of the two windows.")]
-    public string Theme { get; private set; } = "White";
+    public string Theme { get; private set; } = "Jibbers";
 
-    [Choice("Window font", "Game default", "Game default", "Lacquer", "Roboto", "Roboto Bold", "Liberation Sans", "Inconsolata", "Geologica", "Perfect DOS", "Audiowide", "Bangers", "Black Ops One", "Bowlby One SC", "Bungee", "Bungee Shade", "Chango", "Creepster", "Faster One", "Fredericka the Great", "Gloria Hallelujah", "Kaushan Script", "Knewave", "Lilita One", "Lobster", "Londrina Solid", "Monoton", "Nosifer", "Orbitron", "Pacifico", "Paytone One", "Permanent Marker", "Press Start 2P", "Righteous", "Rock Salt", "Rubik Glitch", "Rubik Spray Paint", "Rubik Wet Paint", "Russo One", "Sedgwick Ave Display", "Shrikhand", "Special Elite", "Squada One", "Titan One", "Ultra", "Arial Black", "Impact", "Georgia", "Courier New", "Trebuchet MS", "Verdana",
+    [Choice("Window font", "Lacquer", "Game default", "Lacquer", "Roboto", "Roboto Bold", "Liberation Sans", "Inconsolata", "Geologica", "Perfect DOS", "Audiowide", "Bangers", "Black Ops One", "Bowlby One SC", "Bungee", "Bungee Shade", "Chango", "Creepster", "Faster One", "Fredericka the Great", "Gloria Hallelujah", "Kaushan Script", "Knewave", "Lilita One", "Lobster", "Londrina Solid", "Monoton", "Nosifer", "Orbitron", "Pacifico", "Paytone One", "Permanent Marker", "Press Start 2P", "Righteous", "Rock Salt", "Rubik Glitch", "Rubik Spray Paint", "Rubik Wet Paint", "Russo One", "Sedgwick Ave Display", "Shrikhand", "Special Elite", "Squada One", "Titan One", "Ultra", "Arial Black", "Impact", "Georgia", "Courier New", "Trebuchet MS", "Verdana",
         Key = "font", Tooltip = "Font of the pack's windows (HUD, quick menu, effects window, messages). The fonts come with the mod. Also changed in the Themes window (L2 / R2).")]
-    public string FontName { get; private set; } = "Game default";
+    public string FontName { get; private set; } = "Lacquer";
 
     [Toggle("Hide HUD when a menu is open", true, Key = "hide_menus",
         Tooltip = "Hides the HUD while an interface is open in game (/place, pause menu...). It stays visible in Options > Mods so you can pick the theme.")]
@@ -142,7 +142,7 @@ public sealed class HankHudMod : PackPart
         ImportPackSettings();
         Instance = this;
         Jibbers.Sdk.Game.Event.ChangeScene.Subscribe(_ => OnDeactivated());
-        EnvManager.UpdateMethod.Before((_, _) => { HankFonts.Tick(); Frame(); });
+        EnvManager.UpdateMethod.Before((_, _) => { HankFonts.Tick(); RickBackflip.OverlayCanvas.Tick(); Frame(); });
         Log("HUD ready.");
     }
 
@@ -416,7 +416,7 @@ public sealed class HankHudMod : PackPart
             const float margin = 16;
             var look = HudThemes.Get(Theme);
 
-            leftText = Window(canvas, "Spawn", false, margin, 196 * k, 92 * k, font, look);
+            leftText = Window(canvas, "Spawn", false, margin, 196 * k, 92 * k, font, look, bottomExtra: 40);   // the "quick menu" pill takes the corner
             // Les flammes sont créées avant la fenêtre de vitesse : elles sont dessinées derrière elle.
             if (Flames) flames = new SpeedFlames(canvas, margin, 136 * k, 100 * k, k, look);
             rightText = Window(canvas, "Speed", true, margin, 136 * k, 100 * k, font, look);
@@ -437,7 +437,7 @@ public sealed class HankHudMod : PackPart
     /// Une fenêtre : une image (forme, ombre, bordure, dégradé) avec le texte posé dessus.
     /// L'inclinaison éventuelle tourne l'image et le texte ensemble. Renvoie le texte.
     /// </summary>
-    GameRef Window(OwnedGameObject canvas, string name, bool rightSide, float margin, float w, float h, nint font, Look look)
+    GameRef Window(OwnedGameObject canvas, string name, bool rightSide, float margin, float w, float h, nint font, Look look, float bottomExtra = 0)
     {
         var side = rightSide ? 1f : 0f;
         var sign = rightSide ? -1f : 1f; // vers l'intérieur de l'écran
@@ -451,7 +451,7 @@ public sealed class HankHudMod : PackPart
         var raw = win.AddComponent("UnityEngine.UI.RawImage");
         UnityProperties.Set(raw, "set_raycastTarget", false);
         Unity.Call(raw, "set_texture", tex);
-        Anchor(Unity.Call(raw, "get_rectTransform"), side, sign * (margin - pad), margin - pad, w + 2 * pad, h + 2 * pad);
+        Anchor(Unity.Call(raw, "get_rectTransform"), side, sign * (margin - pad), margin - pad + bottomExtra, w + 2 * pad, h + 2 * pad);
         var tilt = rightSide ? -look.Tilt : look.Tilt;
         if (tilt != 0) UnityProperties.Set(Unity.Call(raw, "get_rectTransform"), "set_localEulerAngles", new Vector3(0, 0, tilt));
 

@@ -101,6 +101,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
     /// <summary>After the game's camera: with L2 / R2 held the game prepares a spin with the right stick and may move the camera itself, so the on-foot angles are written once more.</summary>
     void AfterFoot(nint self)
     {
+        global::HankModPack.CustomObjectsStore.FreeFrame(self);
         try
         {
             if (!footActiveNow || !footHold || !onFootInit || rear > 0.001f || rearTarget > 0) return;
@@ -193,6 +194,13 @@ public sealed unsafe partial class LookAroundMod : PackPart
         var dt = lastTick == 0 ? 0.016f : Math.Clamp((now - lastTick) / (float)Stopwatch.Frequency, 0.001f, 0.1f);
         lastTick = now;
 
+        // The custom objects placer (free camera, player frozen) runs whatever the state of the rider (also when he crashed).
+        if (Enabled && !CameraOwnership.InReplay && (global::HankModPack.CustomObjectsStore.Active || custEdit || layOpen))
+        {
+            var pd = ReadPads();
+            if (custEdit) CustomEditTick(pd, now); else if (layOpen) LayoutsTick(pd); else CustomHandTick(pd);
+            return;
+        }
         if (!Enabled || !CameraOwnership.CanControlPlayCamera(self))
         {
             if (editorOpen) CloseEditor();
@@ -200,6 +208,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
             if (bindsOpen) CloseBinds();
             if (setsOpen) CloseSets();
             if (themeOpen) CloseTheme();
+            if (custOpen) CloseCustom();
             if (phase != Phase.Idle) Stop("off");
             else if (rearMuted) { try { mute.Restore(); } catch { } rearMuted = false; }
         if (footMuted) { try { mute.Restore(); } catch { } footMuted = false; }
@@ -219,7 +228,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
         {
             case Phase.Idle:
                 if (!down) needRelease = false;
-                else if (!needRelease && !editorOpen && !modsOpen && !bindsOpen && !setsOpen && !themeOpen) { phase = Phase.Pressed; pressStart = now; }
+                else if (!needRelease && !editorOpen && !modsOpen && !bindsOpen && !setsOpen && !themeOpen && !custOpen) { phase = Phase.Pressed; pressStart = now; }
                 break;
             case Phase.Pressed:
                 if (!down) phase = Phase.Idle;                       // a tap: the game changes the stance by itself
@@ -233,7 +242,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
 
         try { MenuTick(self, pad, now); } catch (Exception e) { Once("menu", e); }
 
-        var foot = OnFootActive && phase == Phase.Idle && !down && !editorOpen && !modsOpen && !bindsOpen && !setsOpen && !themeOpen;
+        var foot = OnFootActive && phase == Phase.Idle && !down && !editorOpen && !modsOpen && !bindsOpen && !setsOpen && !themeOpen && !custOpen;
         footActiveNow = foot;
         if (foot) { try { if (!(RearView && RearHeld(pad)) && rear < 0.001f) OnFootOrbit(self, pad, dt); } catch (Exception e) { Once("onfoot", e); } }
         else if (!OnFootActive || phase != Phase.Idle) { onFootInit = false; footHold = false; }
@@ -302,7 +311,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
         if (r == 0)
         {
             var sp = Spawner();
-            if (sp != 0) { try { r = new Jibbers.Interop.Game.RagdollSpawner(sp).ukm.Ptr; } catch { } }
+            if (sp != 0) { try { r = new Jibbers.Interop.Game.RagdollSpawner(sp).yqz.Ptr; } catch { } }
         }
         if (r == 0 || Unity.IsNull(r)) { haveRider = false; if (logged.Add("no-rider")) Log("Free Look: no rider found for the rear view"); return; }
         if (logged.Add("rider-ok")) Log($"Free Look: rider for the rear view: '{Unity.Name(r)}' ({Il2Cpp.ClassOf(r).Name})");
@@ -542,7 +551,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
             if (Pressed(PadButton.DpadUp) || Pressed(PadButton.A) || Pressed(PadButton.Start)) pc.SpawnSelector(false);
             return;
         }
-        if (editorOpen || modsOpen || bindsOpen || setsOpen || themeOpen || menuOpen || dpadDown || !pc.Active) return;
+        if (editorOpen || modsOpen || bindsOpen || setsOpen || themeOpen || custOpen || menuOpen || dpadDown || !pc.Active) return;
         if (Pressed(PadButton.Start) && !PlayCamerasMod.UiOpen && !pc.Holding("pause menu")) { pauseSince = now; pauseSeen = false; pc.Hold("pause menu", true); return; }
         // D-pad up: a short press is the game's (drone view / spawn selector). Held for a moment with a play camera on: back to the game's camera.
         // The game opened its selector at the press, so it is closed again: the game's controls are cut for a moment while the button is still down

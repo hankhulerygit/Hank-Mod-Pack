@@ -2,7 +2,7 @@ using System;
 namespace HankModPack;
 
 /// <summary>The gamepad buttons the quick menu can show or use.</summary>
-public enum PadBtn { A, B, X, Y, LB, RB, LT, RT, L3, R3, Back, Start, DpadDown, RightStick, DpadUp, DpadLeft, DpadRight }
+public enum PadBtn { A, B, X, Y, LB, RB, LT, RT, L3, R3, Back, Start, DpadDown, RightStick, DpadUp, DpadLeft, DpadRight, LeftStick }
 
 public enum PadStyle { Xbox, PlayStation }
 

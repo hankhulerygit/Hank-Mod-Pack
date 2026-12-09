@@ -26,9 +26,39 @@ public sealed unsafe class ReplayCameraMod : PackPart
 
     // ---------------------------------------------------------------- Settings
 
-    [Choice("Replay camera", "Off", "Off", "Follow cam", "POV", Key = "mode", Section = "Mode",
-        Tooltip = "Off = the game's replay camera. Follow cam = a cameraman films the rider. POV = first person, locked on the rider's head. Replaces the keyframe camera while on.")]
+    [Choice("Replay camera", "Off", "Off", "Follow cam", "POV", "Drone view", Key = "mode", Section = "Mode",
+        Tooltip = "Off = the game's replay camera. Follow cam = a cameraman films the rider. POV = first person, locked on the rider's head. Drone view = filmed from a drone (the game drone, or a drone light chosen in the Drone tab). Replaces the keyframe camera while on.")]
     public string Mode { get; private set; } = "Off";
+
+    // ---- Drone view: the camera sits on the drone (see the Drone tab) and looks where the drone looks; these adjust the picture.
+    [Slider("Drone view: field of view (0 = the game's)", 0, 0, 150, 1, Key = "dv_fov", Section = "Drone view", Tooltip = "0 keeps the game's field of view.")]
+    public float DvFov { get; private set; }
+    [Slider("Drone view: tilt up / down (degrees)", 0, -60, 60, 1, Key = "dv_pitch", Section = "Drone view")]
+    public float DvPitch { get; private set; }
+    [Slider("Drone view: turn left / right (degrees)", 0, -90, 90, 1, Key = "dv_yaw", Section = "Drone view")]
+    public float DvYaw { get; private set; }
+    [Slider("Drone view: horizon tilt (degrees)", 0, -45, 45, 1, Key = "dv_roll", Section = "Drone view")]
+    public float DvRoll { get; private set; }
+    [Slider("Drone view: smoothness (seconds, 0 = instant)", 0.5f, 0, 2, 0.05f, Key = "dv_smooth", Section = "Drone view", Tooltip = "How softly the view turns and banks with the drone. Higher = slower, calmer movements.")]
+    public float DvSmooth { get; private set; } = 0.5f;
+    [Toggle("Game drone: light", false, Key = "dv_light", Section = "Drone view", Tooltip = "The game drone carries a light (in the game and in the replay).")]
+    public bool DvLight { get; private set; }
+    [Slider("Game drone light: intensity", 6, 0, 500, 0.5f, Key = "dv_li", Section = "Drone view")]
+    public float DvLi { get; private set; } = 6;
+    [Slider("Game drone light: range (m)", 60, 5, 3000, 5, Key = "dv_lr", Section = "Drone view")]
+    public float DvLr { get; private set; } = 60;
+    [Slider("Game drone light: beam width (degrees)", 70, 3, 170, 1, Key = "dv_lb", Section = "Drone view")]
+    public float DvLb { get; private set; } = 70;
+    [Slider("Game drone light: edge softness", 0.3f, 0, 1, 0.02f, Key = "dv_ls", Section = "Drone view")]
+    public float DvLs { get; private set; } = 0.3f;
+    [Slider("Game drone light: red", 1, 0, 1, 0.02f, Key = "dv_lcr", Section = "Drone view")]
+    public float DvLcr { get; private set; } = 1;
+    [Slider("Game drone light: green", 1, 0, 1, 0.02f, Key = "dv_lcg", Section = "Drone view")]
+    public float DvLcg { get; private set; } = 1;
+    [Slider("Game drone light: blue", 1, 0, 1, 0.02f, Key = "dv_lcb", Section = "Drone view")]
+    public float DvLcb { get; private set; } = 1;
+    /// <summary>True while the camera is the drone view (the drone's body is then not drawn).</summary>
+    public bool DroneViewOn => activeMode == "Drone view";
 
     // ---- Follow cam
     [Choice("Shot preset", "Behind", "Behind", "Side (right)", "Side (left)", "Front", "Drone", "Skate fisheye", "Low chase", "In-game camera", "In-game drone", "Custom", Key = "cam_style", Section = "Follow cam",
@@ -81,6 +111,26 @@ public sealed unsafe class ReplayCameraMod : PackPart
     [Slider("Hand-held shake %", 70, 0, 100, 5, Key = "cam_shake", Section = "Follow cam")]
     public float CamShake { get => PlayVal("cam_shake", _camShake); private set => _camShake = value; }
     float _camShake = 70;
+
+    [Slider("Shake speed", 1, 0.2, 4, 0.1, Key = "cam_shakespd", Section = "Follow cam", Tooltip = "How fast the hand-held movement is (0.5 = slow, calm operator; 3 = nervous).")]
+    public float CamShakeSpd { get => PlayVal("cam_shakespd", _camShakeSpd); private set => _camShakeSpd = value; }
+    float _camShakeSpd = 1;
+
+    [Slider("Shake: position %", 100, 0, 300, 5, Key = "cam_shakepos", Section = "Follow cam", Tooltip = "How much the camera body moves (steps, breathing).")]
+    public float CamShakePos { get => PlayVal("cam_shakepos", _camShakePos); private set => _camShakePos = value; }
+    float _camShakePos = 100;
+
+    [Slider("Shake: aim %", 100, 0, 300, 5, Key = "cam_shakeaim", Section = "Follow cam", Tooltip = "How much the aim wobbles around the rider.")]
+    public float CamShakeAim { get => PlayVal("cam_shakeaim", _camShakeAim); private set => _camShakeAim = value; }
+    float _camShakeAim = 100;
+
+    [Slider("Shake: tilt (degrees)", 0, 0, 15, 0.5, Key = "cam_shakeroll", Section = "Follow cam", Tooltip = "The horizon sways a little, like a hand-held camera.")]
+    public float CamShakeRoll { get => PlayVal("cam_shakeroll", _camShakeRoll); private set => _camShakeRoll = value; }
+    float _camShakeRoll = 0;
+
+    [Slider("Slow drift %", 0, 0, 100, 5, Key = "cam_drift", Section = "Follow cam", Tooltip = "The operator slowly loses and corrects the framing: a wide, slow wandering of the camera.")]
+    public float CamDrift { get => PlayVal("cam_drift", _camDrift); private set => _camDrift = value; }
+    float _camDrift = 0;
 
     // The follow cam uses the game's own field of view (no FOV options of its own).
     public float CamFov => 0;
@@ -300,7 +350,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
             ["Cam/Roll"] = CamRoll, ["Cam/Focus"] = CamFocus, ["Cam/FisheyeStrength"] = FisheyeStrength,
             ["Cam/TimeScale"] = 1f, ["Cam/PovTimeScale"] = 1f,
             ["Cam/PovHorizon"] = PovHorizon, ["Cam/PovShift"] = PovShift, ["Cam/PovPitch"] = PovPitch,
-            ["Cam/Sweep"] = CamSweep, ["Cam/React"] = CamReactivity, ["Cam/Lead"] = CamLead, ["Cam/Pull"] = CamPull, ["Cam/Shake"] = CamShake, ["Cam/PovSmooth"] = PovSmooth, ["Cam/PovStab"] = PovStab, ["Cam/PovBoost"] = PovBoost, ["Cam/PovShake"] = PovShake, ["Cam/PovFwd"] = PovForward, ["Cam/PovUp"] = PovUp, ["Cam/PovMaxPitch"] = PovMaxPitch, ["Cam/PovSlope"] = PovSlope, ["Cam/PovHeadPitch"] = PovHeadPitch, ["Cam/PovHeadYaw"] = PovHeadYaw, ["Cam/PovShoulder"] = PovShoulder, ["Cam/PovNeck"] = PovNeckTurn, ["Cam/PovAirStab"] = PovAirStab,
+            ["Cam/Sweep"] = CamSweep, ["Cam/React"] = CamReactivity, ["Cam/Lead"] = CamLead, ["Cam/Pull"] = CamPull, ["Cam/Shake"] = CamShake, ["Cam/ShakeSpd"] = CamShakeSpd, ["Cam/ShakePos"] = CamShakePos, ["Cam/ShakeAim"] = CamShakeAim, ["Cam/ShakeRoll"] = CamShakeRoll, ["Cam/Drift"] = CamDrift, ["Cam/PovSmooth"] = PovSmooth, ["Cam/PovStab"] = PovStab, ["Cam/PovBoost"] = PovBoost, ["Cam/PovShake"] = PovShake, ["Cam/PovFwd"] = PovForward, ["Cam/PovUp"] = PovUp, ["Cam/PovMaxPitch"] = PovMaxPitch, ["Cam/PovSlope"] = PovSlope, ["Cam/PovHeadPitch"] = PovHeadPitch, ["Cam/PovHeadYaw"] = PovHeadYaw, ["Cam/PovShoulder"] = PovShoulder, ["Cam/PovNeck"] = PovNeckTurn, ["Cam/PovAirStab"] = PovAirStab,
         };
     }
 
@@ -312,14 +362,37 @@ public sealed unsafe class ReplayCameraMod : PackPart
     {
         string text;
         try { text = value.GetValue<string>(); } catch { return; }
-        if (key == "cam_style") ApplyShot(text);
-        else if (key == "pov_preset") ApplyPov(text);
+        if (key != "cam_style" && key != "pov_preset") return;
+        // Not inside the settings callback: the preset writes a dozen settings and notifies the editor, and doing that while the game
+        // is still waiting for this callback could block both sides (the game froze when a preset was picked in the replay editor).
+        var first = !lastPreset.ContainsKey(key); var changed = !first && lastPreset[key] != text; lastPreset[key] = text;
+        MainThread.Later(() =>
+        {
+            presetCollect = new();
+            try { if (key == "cam_style") ApplyShot(text); else ApplyPov(text); }
+            catch (Exception e) { Log($"preset '{text}': {e.Message}"); }
+            finally
+            {
+                var got = presetCollect; presetCollect = null;
+                if (changed && inReplay && TimelineFx.TimelineFxMod.CameraModeKey() == null) { previewMode = key == "cam_style" ? "Follow cam" : "POV"; Log($"replay camera: trying the {previewMode} (no camera keyframe yet)"); }
+                if (got is { Count: > 0 }) PresetApplied?.Invoke(got);
+            }
+        });
     }
+
+    /// <summary>Picking a Follow cam / POV preset with no camera keyframe in the clip shows that camera right away (to try presets before placing a keyframe).</summary>
+    string? previewMode;
+    readonly Dictionary<string, string> lastPreset = new();
+
+    Dictionary<string, float>? presetCollect;
+    /// <summary>A shot / POV preset was chosen: its numbers (setting key, value), so effect keyframes that hold the same camera values follow it instead of keeping the old ones.</summary>
+    public static event Action<Dictionary<string, float>>? PresetApplied;
 
     void Put(params (string Key, object Value)[] values)
     {
         foreach (var (k, v) in values)
         {
+            if (presetCollect != null && v is float or double or int) presetCollect[k] = Convert.ToSingle(v, System.Globalization.CultureInfo.InvariantCulture);
             try
             {
                 SetSetting(k, v switch
@@ -405,11 +478,11 @@ public sealed unsafe class ReplayCameraMod : PackPart
             Set("cam_style", "Behind"); Set("pov_preset", "Realistic (look ahead)");
             // Replay opened while a play camera (POV / Follow cam) was chosen: it starts with that same camera, no keyframe needed.
             var chosen = PlayCamerasMod.Instance?.Chosen ?? "";
-            Set("mode", chosen == "POV" ? "POV" : chosen is "Follow" or "Drone" ? "Follow cam" : "Off");
-            if (chosen is "POV" or "Follow" or "Drone")
+            Set("mode", chosen == "POV" ? "POV" : chosen == "Drone" ? "Drone view" : chosen == "Follow" ? "Follow cam" : "Off");
+            if (chosen is "POV" or "Follow")
             {
                 ApplyInGame(chosen);
-                Set(chosen == "POV" ? "pov_preset" : "cam_style", chosen == "Drone" ? "In-game drone" : "In-game camera");
+                Set(chosen == "POV" ? "pov_preset" : "cam_style", "In-game camera");
                 Log($"replay camera: the replay starts with the {chosen} camera");
             }
             calibs.Clear(); calibActive = -1; calibPending = false;
@@ -476,8 +549,10 @@ public sealed unsafe class ReplayCameraMod : PackPart
     void Tick()
     {
         var play = PlayActive;
+        if (play && !inReplay && global::HankModPack.CustomObjectsStore.Active) return;   // an object in hand: the placer flies the camera, the play camera (drone, follow cam, POV) steps aside
         if ((!inReplay && !play) || (!play && !Enabled))
         {
+            previewMode = null;
             if (activeMode != "Off") Release();
             return;
         }
@@ -504,13 +579,14 @@ public sealed unsafe class ReplayCameraMod : PackPart
                     lastTsProbe = nowP; tsProbeLogs++;
                     var rec = Recorder.Instance.Raw;
                     Log($"replay camera: TS probe: key {kts:0.###}, Time.timeScale {GetTimeScale():0.###}, playhead {rec.playbackTime:0.000}s, camera '{activeMode}', "
-                        + $"rec f[pxq {rec.vjd:0.###} pyj {rec.vjy:0.###} pyo {rec.vkd:0.###}] i[pxc {rec.vij} pxd {rec.vik} pxm {rec.viv} pyp {rec.vke}] b[pxv {rec.vji} pxw {rec.vjk} pyi {rec.vjx} pyn {rec.vkc} pyq {rec.vkf} pyr {rec.vkg}]");
+                        + $"rec f[pxq {rec.zwv:0.###} pyj {rec.zxq:0.###} pyo {rec.zxv:0.###}] i[pxc {rec.zvk} pxd {rec.zvl} pxm {rec.zwn} pyp {rec.zxw}] b[pxv {rec.zxa} pxw {rec.zxc} pyi {rec.zxp} pyn {rec.zxu} pyq {rec.zxx} pyr {rec.zxy}]");
                 }
             }
             catch (Exception e) { LogOnce("ts-probe", e); }
         }
         var keyedMode = play ? null : TimelineFx.TimelineFxMod.CameraModeKey();
-        var mode = play ? (playProfile == "POV" ? "POV" : "Follow cam") : keyedMode is { } km ? (km == 1 ? "Follow cam" : km == 2 ? "POV" : "Off") : Mode;
+        if (keyedMode != null) previewMode = null;   // a camera keyframe now decides
+        var mode = play ? (playProfile == "POV" ? "POV" : playProfile == "Drone" ? "Drone view" : "Follow cam") : keyedMode is { } km ? (km == 1 ? "Follow cam" : km == 2 ? "POV" : km == 3 ? "Drone view" : "Off") : previewMode ?? Mode;
         if (mode != activeMode)
         {
             Release();
@@ -530,7 +606,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
         if (frame != lastFrame)
         {
             lastFrame = frame;
-            havePose = mode == "POV" ? ComputePov(cam) : ComputeFollow(cam);
+            havePose = mode == "POV" ? ComputePov(cam) : mode == "Drone view" ? ComputeDroneView(cam) : ComputeFollow(cam);
         }
         ApplyTimeScale();
         if (!havePose) return;
@@ -690,7 +766,13 @@ public sealed unsafe class ReplayCameraMod : PackPart
     static float Dot(Vector3 a, Vector3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
     static Vector3 Cross(Vector3 a, Vector3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
     static Vector3 Norm(Vector3 v, Vector3 fallback) { var m = v.Magnitude; return m < 1e-5f ? fallback : Mul(v, 1 / m); }
-    static float Wrap(float a) { while (a > 180) a -= 360; while (a < -180) a += 360; return a; }
+    /// <summary>Angle in -180..180. No loop: with an infinite or huge value (a preset, a bad speed) the old "while" never ended and froze the game.</summary>
+    static float Wrap(float a)
+    {
+        if (!float.IsFinite(a)) return 0f;
+        if (a > 180f || a < -180f) { a %= 360f; if (a > 180f) a -= 360f; else if (a < -180f) a += 360f; }
+        return a;
+    }
 
     static Vector3 Rotate(Quaternion q, Vector3 v)
     {
@@ -699,7 +781,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
         return Add(Add(Mul(u, 2 * Dot(u, v)), Mul(v, q.W * q.W - Dot(u, u))), Mul(cross, 2 * q.W));
     }
 
-    static Quaternion LookRotation(Vector3 forward, Vector3 up)
+    internal static Quaternion LookRotation(Vector3 forward, Vector3 up)
     {
         var z = Norm(forward, new Vector3(0, 0, 1));
         var x = Norm(Cross(up, z), new Vector3(1, 0, 0));
@@ -741,6 +823,23 @@ public sealed unsafe class ReplayCameraMod : PackPart
 
     float sweepDeg;
 
+    /// <summary>The camera sits on the drone (the game drone, or the drone light chosen in the Drone tab) and looks where it looks, plus the view offsets.</summary>
+    bool ComputeDroneView(nint cam)
+    {
+        if (!TimelineFx.TimelineFxMod.DroneViewPose(out var p, out var q)) return false;
+        poseP = p;
+        poseR = CustomObjectsStore.Mul(q, CustomObjectsStore.Euler(DvPitch, DvYaw, DvRoll));
+        if (!PlayActive)
+        {
+            fovShown = DvFov > 0 ? DvFov : GameFov();   // replay: the game's FOV keyframes decide unless the view has its own
+            poseFov = DvFov > 0 ? DvFov : 0;
+            return true;
+        }
+        fovShown = DvFov > 0 ? DvFov : Math.Clamp(origFov > 0 ? origFov : 60, 20, 150);
+        poseFov = fovShown;
+        return true;
+    }
+
     bool ComputeFollow(nint cam)
     {
         var rider = RiderTransform();
@@ -770,6 +869,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
             yawDeg += Wrap(lastHeading + offset - yawDeg) * (1 - MathF.Exp(-K("React", CamReactivity) * 0.7f * dt));   // stopped: keep the shot, only the orbit moves
         if (flat > 1.5f) lastHeading = MathF.Atan2(vel.X, vel.Z) * 180 / MathF.PI;
 
+        if (!float.IsFinite(yawDeg)) yawDeg = 0f;
         var yr = yawDeg * MathF.PI / 180;
         var desired = new Vector3(focus.X + MathF.Sin(yr) * dist, focus.Y + K("Height", CamHeight), focus.Z + MathF.Cos(yr) * dist);
 
@@ -794,14 +894,31 @@ public sealed unsafe class ReplayCameraMod : PackPart
         var pos = camPos.Value;
         var look = lookPt!.Value;
         var amp = K("Shake", CamShake) / 100f * (1 + Extra("x_speedshake") / 100f * level * 2.5f);
-        if (amp > 0)
+        var shSpd = Math.Max(K("ShakeSpd", CamShakeSpd), 0.05f);
+        var shRoll = K("ShakeRoll", CamShakeRoll);
+        var drift = K("Drift", CamDrift) / 100f;
+        shakeRoll = 0;
+        if (amp > 0 || shRoll > 0 || drift > 0)
         {
-            swayClock += dt;
+            swayClock += dt * shSpd;
             var t = swayClock;
-            var sx = (MathF.Sin(t * 1.3f) + 0.6f * MathF.Sin(t * 3.1f + 1.7f)) * 0.10f * amp;
-            var sy = (MathF.Sin(t * 1.7f + 0.5f) + 0.5f * MathF.Sin(t * 4.3f)) * 0.08f * amp;
-            look = new Vector3(look.X + sx, look.Y + sy, look.Z + sx * 0.5f);
-            pos = new Vector3(pos.X + sy * 0.4f, pos.Y + sx * 0.3f, pos.Z);
+            if (amp > 0)
+            {
+                var sx = (MathF.Sin(t * 1.3f) + 0.6f * MathF.Sin(t * 3.1f + 1.7f)) * 0.10f * amp;
+                var sy = (MathF.Sin(t * 1.7f + 0.5f) + 0.5f * MathF.Sin(t * 4.3f)) * 0.08f * amp;
+                var ka = K("ShakeAim", CamShakeAim) / 100f; var kp = K("ShakePos", CamShakePos) / 100f;
+                look = new Vector3(look.X + sx * ka, look.Y + sy * ka, look.Z + sx * 0.5f * ka);
+                pos = new Vector3(pos.X + sy * 0.4f * kp, pos.Y + sx * 0.3f * kp, pos.Z + sx * 0.25f * (kp - 1f > 0 ? kp - 1f : 0f));
+            }
+            if (drift > 0)
+            {
+                var dd = swayClock * 0.18f;   // slow, whatever the speed
+                look = new Vector3(look.X + (MathF.Sin(dd * 0.9f) + 0.6f * MathF.Sin(dd * 2.3f + 1f)) * 0.9f * drift,
+                                   look.Y + (MathF.Sin(dd * 0.7f + 2f) + 0.5f * MathF.Sin(dd * 1.9f)) * 0.5f * drift,
+                                   look.Z + (MathF.Sin(dd * 1.1f + 0.5f) + 0.6f * MathF.Sin(dd * 2.1f + 3f)) * 0.9f * drift);
+                pos = new Vector3(pos.X + MathF.Sin(dd * 0.8f + 1f) * 0.35f * drift, pos.Y + MathF.Sin(dd * 0.6f) * 0.2f * drift, pos.Z + MathF.Sin(dd * 0.7f + 4f) * 0.35f * drift);
+            }
+            if (shRoll > 0) shakeRoll = (MathF.Sin(t * 1.1f + 0.3f) + 0.5f * MathF.Sin(t * 2.9f + 2f)) * shRoll * (0.4f + 0.6f * Math.Min(amp, 1.5f));
         }
         if (PlayActive || inReplay && replayExtras != null)
         {
@@ -835,7 +952,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
             if (ang > limit) fwd = Norm(Lerp(toR, fwd, limit / ang), fwd);
         }
         var up = new Vector3(0, 1, 0);
-        var rollDeg = K("Roll", CamRoll) - Extra("x_bank") * Math.Clamp(bankSm / 90f, -1f, 1f);
+        var rollDeg = K("Roll", CamRoll) - Extra("x_bank") * Math.Clamp(bankSm / 90f, -1f, 1f) + shakeRoll;
         if (MathF.Abs(rollDeg) > 0.01f)
         {
             var a = rollDeg * MathF.PI / 180;
@@ -859,7 +976,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
         return true;
     }
 
-    float lastHeading, lastGoYaw, droneClock, bankSm, prevHd;
+    float lastHeading, lastGoYaw, droneClock, bankSm, prevHd, shakeRoll;
     bool haveHd;
     float airScore, rawVyPrev, shoulderSide = 1, shiftNow, yawView, pitchView;
     bool yawInit;

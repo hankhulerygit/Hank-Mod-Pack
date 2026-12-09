@@ -10,11 +10,10 @@ public sealed unsafe partial class LookAroundMod
 {
     static readonly (string Label, string Key, int Group)[] KeyActions =
     {
-        ("Quick Actions", "menu_shortcuts", 0), ("Detach both skis", "menu_detach", 0), ("Cameras (menu)", "menu_camera", 0), ("Camera: POV (direct)", "menu_cam_pov", 0), ("Camera: Follow cam (direct)", "menu_cam_follow", 0), ("Camera: Drone (direct)", "menu_cam_drone", 0), ("Camera: Game camera (direct)", "menu_cam_game", 0), ("Spawn menu", "menu_spawn", 0),
+        ("Quick Actions", "menu_shortcuts", 0), ("Detach both skis", "menu_detach", 0), ("Custom objects (dropper)", "menu_custom", 0), ("Cameras (menu)", "menu_camera", 0), ("Camera: POV (direct)", "menu_cam_pov", 0), ("Camera: Follow cam (direct)", "menu_cam_follow", 0), ("Camera: Drone (direct)", "menu_cam_drone", 0), ("Camera: Game camera (direct)", "menu_cam_game", 0), ("Spawn menu", "menu_spawn", 0),
         ("HUD on / off", "menu_hud", 0), ("HUD theme: previous", "menu_hud_prev", 0), ("HUD theme: next", "menu_hud_next", 0),
-        ("Fun on / off", "menu_fun", 0), ("Banners on / off", "menu_overlay", 0), ("Input visualizer on / off", "menu_padov", 0), ("Themes (theme window)", "menu_themes", 0),
-        ("Camera list: POV", "cam_pov", 1), ("Camera list: Follow cam", "cam_follow", 1), ("Camera list: Drone", "cam_drone", 1), ("Camera list: Game camera", "cam_default", 1),
-    };
+        ("Fun on / off", "menu_fun", 0), ("Mod trick banners on / off", "menu_overlay", 0), ("Banner sound on / off", "menu_mute", 0), ("Input visualizer on / off", "menu_padov", 0), ("Themes (theme window)", "menu_themes", 0),
+        };
     static readonly string[] KeyChoices = { "None", "A / Cross", "B / Circle", "X / Square", "Y / Triangle", "LB / L1", "RB / R1", "LT / L2", "RT / R2", "LSB / L3", "RSB / R3", "View / Share", "Menu / Options" };
 
     /// <summary>What an action has now: "Key: F6" for a keyboard key, otherwise its pad button.</summary>

@@ -22,6 +22,18 @@ internal static unsafe class Pointer
         catch { broken = true; return false; }
     }
 
+    /// <summary>The mouse wheel this frame: +1 per notch up, -1 per notch down (0 when idle).</summary>
+    public static int Scroll()
+    {
+        if (broken) return 0;
+        try
+        {
+            var v = Il2Cpp.Unbox<Vector2>(Unity.CallStatic(Unity.Class("UnityEngine.Input"), "get_mouseScrollDelta"));
+            return v.Y > 0.05f ? 1 : v.Y < -0.05f ? -1 : 0;
+        }
+        catch { return 0; }
+    }
+
     public static bool Down(int button = 0)
     {
         if (broken) return false;

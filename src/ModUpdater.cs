@@ -34,7 +34,7 @@ internal static class ModUpdater
 
     /// <summary>The version the running DLL has (from its assembly), e.g. "1.52.9".</summary>
     /// <summary>The version of the pack, shown after "up to date" and after an update. Raised with every release.</summary>
-    internal const string Version = "2.0.0";
+    internal const string Version = "2.2";
 
     internal static string StatusText => State switch
     {
@@ -335,7 +335,7 @@ internal static class ModUpdater
         log("updates: a new Hank Mod Pack is on GitHub.");
         if (Mode != "auto")
         {
-            Toast.Show("Hank Mod Pack: a new version is available\n" + VersionAndNotes(pendingNotes) + "Triangle / Y or Alt Gr to install", 25f);
+            Toast.Show("Hank Mod Pack: a new version is available\n" + VersionAndNotes(pendingNotes) + "Triangle / Y or Alt Gr to install", 180f);   // stays until a menu opens or Circle is pressed (Watch ends after 3 minutes)
             Watch();
         }
     }

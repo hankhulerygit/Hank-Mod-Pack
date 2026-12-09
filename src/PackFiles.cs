@@ -45,6 +45,53 @@ internal static class PackFiles
         catch { }
     }
 
+    /// <summary>Once per version of this cleanup: removes what earlier versions left behind and nothing uses any more, for everyone. Only what is certainly obsolete:
+    /// loose copies already moved into the pack folder, old folders whose content now lives in the pack folder, temp / backup files and empty sub-folders.</summary>
+    internal static void Cleanup(Action<string> log)
+    {
+        const string marker = "pack_cleanup_1";
+        try
+        {
+            if (Done(marker)) return;
+            var removed = 0;
+            void Del(string path, bool dir = false)
+            {
+                try { if (dir) Directory.Delete(path, true); else File.Delete(path); removed++; log("cleanup: removed " + path); } catch { }
+            }
+            static bool HasFiles(string d) { try { return Directory.Exists(d) && Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Any(); } catch { return false; } }
+            var mods = Bootstrap.ModsDir;
+            // loose files an earlier version left in JibbersMods, now kept in the pack folder
+            foreach (var n in new[] { "POV rig.json", "Camera Presets.json", "quick_menu_keyboard.json", "quick_menu_favorites.json", "quick_menu_sets.json" })
+            { var old = System.IO.Path.Combine(mods, n); if (File.Exists(old) && File.Exists(System.IO.Path.Combine(Dir, n))) Del(old); }
+            foreach (var f in Directory.GetFiles(mods, "*.done")) { var n = System.IO.Path.GetFileName(f); if (n.StartsWith("quick_menu_") || n.StartsWith("quick_actions_")) Del(f); }
+            // old folders: only when the pack folder holds the new one with files in it
+            foreach (var (oldName, newName) in new[] { ("timeline_fx", "Replay Editor Keyframes"), ("Ire", "Replay Editor Keyframes"), ("Overlay Files", "Overlay Files"), ("Fun Overlay", "Fun Overlay"), ("rick_backflip", "Overlay Files") })
+            {
+                var old = System.IO.Path.Combine(mods, oldName); var now = System.IO.Path.Combine(Dir, newName);
+                if (Directory.Exists(old) && HasFiles(now)) Del(old, true);
+            }
+            if (Directory.Exists(Dir))
+            {
+                // temp and backup files, and the old root README.md (the READMEs are README.txt now)
+                foreach (var f in Directory.EnumerateFiles(Dir, "*", SearchOption.AllDirectories).ToList())
+                {
+                    var ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
+                    if (ext is ".tmp" or ".bak" or ".old" or ".new" or ".part") Del(f);
+                }
+                var rd = System.IO.Path.Combine(Dir, "README.md"); if (File.Exists(rd)) Del(rd);
+                // empty sub-folders (two levels or deeper), deepest first; the folders of the pack itself stay
+                foreach (var d in Directory.EnumerateDirectories(Dir, "*", SearchOption.AllDirectories).OrderByDescending(x => x.Length).ToList())
+                {
+                    var depth = d.Substring(Dir.Length).Split(System.IO.Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries).Length;
+                    try { if (depth >= 2 && !Directory.EnumerateFileSystemEntries(d).Any()) { Directory.Delete(d); removed++; log("cleanup: removed empty folder " + d); } } catch { }
+                }
+            }
+            MarkDone(marker);
+            log($"cleanup: {removed} obsolete file(s) / folder(s) removed");
+        }
+        catch (Exception e) { try { log("cleanup: " + e.Message); } catch { } }
+    }
+
     static string StateFile => System.IO.Path.Combine(Dir, "state.txt");
 
     static HashSet<string> Load()

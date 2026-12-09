@@ -237,9 +237,9 @@ public sealed unsafe partial class LookAroundMod
                     rows.Add(b.Icon is { } ic ? new(ic, text, "", false, holdName == b.Name) : new(PadBtn.A, b.Label + ":  " + text, "", false, holdName == b.Name, HasIcon: false));
                 }
                 foreach (var part in Wrap(setsMsg)) rows.Add(new(PadBtn.A, part, "", false, false, HasIcon: false, Small: true));
-                rows.Add(new(PadBtn.A, "Press a button: run it (empty: choose its command)", "", false, false, HasIcon: false, Small: true));
-                rows.Add(new(PadBtn.A, "Hold it: change its command", "", false, false, HasIcon: false, Small: true));
-                rows.Add(new(PadBtn.A, "Start / Back / Esc: close", "", false, false, HasIcon: false, Small: true));
+                rows.Add(new(PadBtn.A, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.A, ""), (PadBtn.B, ""), (PadBtn.X, ""), (PadBtn.Y, "run it (empty: choose its command)") }));
+                rows.Add(new(PadBtn.A, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.A, "hold: change its command") }));
+                rows.Add(new(PadBtn.A, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.Start, ""), (PadBtn.Back, "close (Esc too)") }));
                 break;
             }
             case SetsStep.Edit:
