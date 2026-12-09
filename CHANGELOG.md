@@ -1,6 +1,8 @@
 # Hank Mod Pack changelog
 
 ## 2.2 (last fixes)
+
+- Update from the game menu: download bar with the file size; "close" shown with the button pictures; updates installed from the game are counted (opt-in).
 - README: the download / users counters are the very first lines, above the counting explanation.
 - Custom Objects folder: the hidden marker files (.installed_objects.txt, .removed_rusty_car.txt, .removed_starter_lamps.txt) are gone: their information moved into the pack's state.txt and the old files are deleted at the next launch (nothing is reinstalled).
 - Winch in the replay: the handle appears in the hand only where the rider really held the rope (the first moments of a grab are no longer recorded and the position match is tighter), so it is not "already held" at the start of the clip.

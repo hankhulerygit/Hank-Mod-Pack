@@ -29,7 +29,8 @@ internal static class ModUpdater
     internal static volatile string State = "Idle";
     internal static bool Enabled => Mode != "off";
     internal static string Mode { get; private set; } = "ask";
-    static string? current, pendingSha, pendingUrl, pendingNotes;
+    static string? current, pendingSha, pendingUrl, pendingNotes; static long pendingSize;
+    static string Mb(double bytes) => (bytes / 1048576.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
     static Action<string>? logger;
 
     /// <summary>The version the running DLL has (from its assembly), e.g. "1.52.9".</summary>
@@ -69,7 +70,7 @@ internal static class ModUpdater
         if (!Enabled) { Toast.Show("Updates are off (update.json)"); return; }
         var install = State == "Available";
         logger?.Invoke("updates: asked from the menu (" + State + (install ? ", installing)" : ", checking)"));
-        Toast.Show(install ? "Hank Mod Pack: installing the update..." : State == "Installed" ? "Hank Mod Pack is already updated\nRestart the game to use it" : "Hank Mod Pack: checking for updates...", 4f);
+        if (!install) Toast.Show(State == "Installed" ? "Hank Mod Pack is already updated\nRestart the game to use it" : "Hank Mod Pack: checking for updates...", 4f);
         if (State == "Installed") return;
         Task.Run(async () =>
         {
@@ -330,12 +331,13 @@ internal static class ModUpdater
         var url = meta?["download_url"]?.GetValue<string>();
         if (remoteSha is null || url is null || !url.StartsWith("https://", StringComparison.Ordinal)) { State = "Failed"; log("updates: GitHub gave no file."); return; }
         if (GitBlobSha(File.ReadAllBytes(current!)) == remoteSha) { State = "UpToDate"; log("updates: Hank Mod Pack is up to date."); Toast.Show("Hank Mod Pack is up to date - " + Version, 3.5f, 6, good: true); return; }
+        pendingSize = meta?["size"]?.GetValue<long>() ?? 0;
         pendingSha = remoteSha; pendingUrl = url; State = "Available";
         pendingNotes = await Notes(http, log);
         log("updates: a new Hank Mod Pack is on GitHub.");
         if (Mode != "auto")
         {
-            Toast.Show("Hank Mod Pack: a new version is available\n" + VersionAndNotes(pendingNotes) + "Triangle / Y or Alt Gr to install", 180f);   // stays until a menu opens or Circle is pressed (Watch ends after 3 minutes)
+            Toast.Show("Hank Mod Pack: a new version is available\n" + VersionAndNotes(pendingNotes) + (pendingSize > 0 ? "Download size: " + Mb(pendingSize) + "\n" : "") + "Triangle / Y or Alt Gr to install", 180f);   // stays until a menu opens or Circle is pressed (Watch ends after 3 minutes)
             Watch();
         }
     }
@@ -348,11 +350,28 @@ internal static class ModUpdater
         using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repo}/git/blobs/{pendingSha}");
         req.Headers.Accept.Clear();
         req.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
-        using var resp = await http.SendAsync(req);
+        http.Timeout = TimeSpan.FromMinutes(10);
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
         resp.EnsureSuccessStatusCode();
-        var data = await resp.Content.ReadAsByteArrayAsync();
-        if (GitBlobSha(data) != pendingSha) { State = "Failed"; log($"updates: the download does not match GitHub's hash ({data.Length} bytes), dropped."); Toast.Show("Hank Mod Pack update failed\nthe download is not the expected file\ntry again in a few minutes", 8f); return; }
-        if (data.Length < 1024 || data[0] != (byte)'M' || data[1] != (byte)'Z') { State = "Failed"; log("updates: the file is not a DLL, dropped."); return; }
+        var total = resp.Content.Headers.ContentLength ?? pendingSize;
+        byte[] data;
+        Toast.ProgressBegin("Downloading Hank Mod Pack", total);
+        try
+        {
+            using var ms = new MemoryStream(total > 0 && total < int.MaxValue ? (int)total : 0);
+            using var net = await resp.Content.ReadAsStreamAsync();
+            var buf = new byte[81920]; int n; long got = 0; var last = Environment.TickCount64;
+            while ((n = await net.ReadAsync(buf, 0, buf.Length)) > 0)
+            {
+                ms.Write(buf, 0, n); got += n;
+                if (Environment.TickCount64 - last > 120) { last = Environment.TickCount64; Toast.ProgressSet(got); }
+            }
+            data = ms.ToArray();
+            Toast.ProgressSet(got);
+        }
+        catch { Toast.ProgressEnd(null); throw; }
+        if (GitBlobSha(data) != pendingSha) { State = "Failed"; log($"updates: the download does not match GitHub's hash ({data.Length} bytes), dropped."); Toast.ProgressEnd(null); Toast.Show("Hank Mod Pack update failed\nthe download is not the expected file\ntry again in a few minutes", 8f); return; }
+        if (data.Length < 1024 || data[0] != (byte)'M' || data[1] != (byte)'Z') { State = "Failed"; Toast.ProgressEnd(null); log("updates: the file is not a DLL, dropped."); return; }
 
         var tmp = current + ".new";
         File.WriteAllBytes(tmp, data);
@@ -367,11 +386,12 @@ internal static class ModUpdater
             Stats.CountDownload();
             log($"updates: installed the new Hank Mod Pack ({AssemblyName.GetAssemblyName(current!).Version}); it is used from the next launch.");
             try { File.WriteAllText(Path.Combine(PackFiles.Dir, "whatsnew.txt"), pendingNotes ?? ""); } catch { }
+            Toast.ProgressEnd(null);
             Toast.Show("Hank Mod Pack updated\n" + VersionAndNotes(pendingNotes) + "Restart the game to use it", 8f);
         }
         catch
         {
-            State = "Failed";
+            State = "Failed"; Toast.ProgressEnd(null);
             try { if (!File.Exists(current!) && File.Exists(current + ".old")) File.Move(current + ".old", current!); } catch { }
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             throw;

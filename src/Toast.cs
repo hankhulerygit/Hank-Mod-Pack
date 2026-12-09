@@ -39,7 +39,8 @@ internal static class Toast
                 // A last line asking to install ("... to install"): drawn with the button pictures (Triangle / Y, Alt Gr) instead of words.
                 var action = !good && lines > 1 && message.Split('\n')[^1].Contains("to install");
                 var consent = !good && stay && message.Split('\n')[^1].Trim() == "[consent]";   // the counting question: its last line is drawn with the button pictures (R1 accept / L1 refuse)
-                var extra = action ? ActH : consent ? 60f : 0f;
+                var closeH = stay && !consent ? 52f : 0f;   // the Circle / B close row, drawn with the button pictures
+                var extra = action ? ActH : consent ? 60f : closeH;
                 var textLines = action || consent ? lines - 1 : lines;
                 var panelH = good ? 48f : textLines <= 1 ? 70f : 44f + 44f + Math.Max(0, textLines - 2) * 28f + 20f;
                 panelH += extra;
@@ -71,7 +72,7 @@ internal static class Toast
                 {
                     var sb2 = new System.Text.StringBuilder("<size=130%><color=#FF4040><b>" + parts[0] + "</b></color></size>");
                     for (var i = 1; i < parts.Length; i++) sb2.Append('\n').Append(parts[i].StartsWith("[v]") ? Ver(parts[i]) : "<size=" + detail + "%>" + parts[i] + "</size>");
-                    if (stay) sb2.Append("\n<size=90%><color=#FFD23F><b>" + (scrollHint ? "Right stick: scroll   -   " : "") + "Circle to close</b></color></size>");
+                    if (stay && scrollHint) sb2.Append("\n<size=70%><color=#FFD23F><b>Right stick: scroll</b></color></size>");
                     return sb2.ToString();
                 }
                 if (stay) rich = Rich(pct);
@@ -101,7 +102,7 @@ internal static class Toast
                         if (contentH + 32f > canvasH - 120f)
                         {
                             scrollable = true; scrollHint = true; Unity.Call(tmp, "set_text", Il2Cpp.String(Rich(pct)));
-                            contentH = Unity.Call<float>(tmp, "get_preferredHeight"); viewH = canvasH - 120f - 32f;
+                            contentH = Unity.Call<float>(tmp, "get_preferredHeight"); viewH = canvasH - 120f - 32f - closeH;
                         }
                     }
                     catch { }
@@ -117,7 +118,7 @@ internal static class Toast
                 {
                     var measured = Unity.Call<float>(tmp, "get_preferredHeight");
                     if (measured > 1f) panelH = Math.Max(good ? 48f : 70f, 16f + measured + 16f + extra);
-                    if (scrollable) panelH = viewH + 32f;
+                    if (scrollable) panelH = viewH + 32f + closeH;
                 }
                 catch { }
                 UnityProperties.Set(rect, "set_sizeDelta", scrollable ? new Vector2(width - 30f, contentH) : new Vector2(width - 30f, panelH - (good ? 20f : 30f) - extra));
@@ -156,6 +157,7 @@ internal static class Toast
                 else child.AttachTo(root.Transform);
                 if (action) ActionRow(font, left, width, 30f + panelH - 58f - 48f);
                 if (consent) ConsentRow(font, left, width, 30f + panelH - 56f - shift);
+                if (closeH > 0f) CloseRow(font, left, width, 30f + shift + panelH - closeH - 4f, light: true);
                 if (stay)
                 {
                     seconds = 900f;
@@ -335,7 +337,7 @@ internal static class Toast
         ctex.Clear();
     }
     /// <summary>"[Circle] / [B] close", drawn with the button pictures, centred (dark words for the yellow panel).</summary>
-    static void CloseRow(nint font, float left, float width, float rowY)
+    static void CloseRow(nint font, float left, float width, float rowY, bool light = false)
     {
         const float pic = 72f, picH = 36f, rowH = 44f;
         var total = 2 * pic + 22f + 16f + 110f;
@@ -343,11 +345,11 @@ internal static class Toast
         var (pl, pc) = ButtonArt.Label(PadBtn.B, PadStyle.PlayStation);
         Picture(Tex(ButtonArt.Render(PadBtn.B, PadStyle.PlayStation, out var w1, out var h1), w1, h1), x, py, pic, picH);
         Words(font, $"<b>{pl}</b>", 26f, $"#{(int)(pc.R * 255):X2}{(int)(pc.G * 255):X2}{(int)(pc.B * 255):X2}", x, rowY, pic, rowH); x += pic + 8f;
-        Words(font, "/", 32f, "#1A1A22", x, rowY, 22f, rowH); x += 22f + 8f;
+        Words(font, "/", 32f, light ? "#FFFFFF" : "#1A1A22", x, rowY, 22f, rowH); x += 22f + 8f;
         var (xl, xc) = ButtonArt.Label(PadBtn.B, PadStyle.Xbox);
         Picture(Tex(ButtonArt.Render(PadBtn.B, PadStyle.Xbox, out var w2, out var h2), w2, h2), x, py, pic, picH);
         Words(font, $"<b>{xl}</b>", 26f, $"#{(int)(xc.R * 255):X2}{(int)(xc.G * 255):X2}{(int)(xc.B * 255):X2}", x, rowY, pic, rowH); x += pic + 8f;
-        Words(font, "<b>close</b>", 26f, "#3A3A48", x, rowY, 110f, rowH);
+        Words(font, "<b>close</b>", 26f, light ? "#FFD23F" : "#3A3A48", x, rowY, 110f, rowH);
     }
     static void BuildConsent(string title, string body, int tries, bool buttons = true)
     {
@@ -408,5 +410,85 @@ internal static class Toast
             finally { cur = null; curTex = null; }
         }
         catch { cur = null; curTex = null; HideConsent(); }
+    }
+
+    // ---------------------------------------------------------------- download bar of the update: its own light panel (top right), the fill and the text are changed in place
+    static OwnedGameObject? proot; static readonly List<nint> ptex = new();
+    static nint pFill, pText; static float pBarW; static long pTotal; static int pSerial;
+    static string PMb(double b) => (b / 1048576.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+
+    internal static void ProgressBegin(string title, long total) => Task.Run(() => MainThread.Run(() => BuildProgress(title, total)));
+    internal static void ProgressSet(long got) => Task.Run(() => MainThread.Run(() =>
+    {
+        if (proot == null || pFill == 0) return;
+        try
+        {
+            var f = pTotal > 0 ? Math.Clamp((float)got / pTotal, 0f, 1f) : 0f;
+            UnityProperties.Set(pFill, "set_sizeDelta", new Vector2(Math.Max(1f, pBarW * f), 30f));
+            Unity.Call(pText, "set_text", Il2Cpp.String(pTotal > 0 ? $"<b>{PMb(got)} / {PMb(pTotal)}   ({(int)(f * 100)}%)</b>" : $"<b>{PMb(got)}</b>"));
+        }
+        catch { }
+    }));
+    /// <summary>Closes the bar; with a text it first shows it for a moment (kept short: the update message follows).</summary>
+    internal static void ProgressEnd(string? note) => Task.Run(() => MainThread.Run(() =>
+    {
+        pSerial++;
+        try { proot?.Dispose(); } catch { }
+        proot = null; pFill = 0; pText = 0;
+        foreach (var t in ptex) { try { Unity.Class("UnityEngine.Object").Method("Destroy", 1).Invoke(0, t); } catch { } }
+        ptex.Clear();
+    }));
+
+    static void BuildProgress(string title, long total)
+    {
+        try
+        {
+            var font = HankFonts.Get();
+            if (font == 0) return;
+            if (!sticky) Hide(); else { sticky = false; Hide(); }   // the "new version" message is replaced by the bar
+            try { proot?.Dispose(); } catch { }
+            pSerial++; pTotal = total;
+            proot = OverlayCanvas.BuildRoot("HankModPack.Progress", 30600);
+            const float width = 720f, panelH = 150f;
+            float canvasW = 1920f; try { canvasW = ScreenLayout.CanvasSize().Width; } catch { }
+            var left = Math.Max(20f, canvasW - width - 40f); const float y0 = 30f;
+            var top = new Vector2(0f, 1f);
+            void Box(string name, float x, float y, float w, float h, Color c, bool keep = false)
+            {
+                using var go = OwnedGameObject.Create(name);
+                var img = go.AddComponent("UnityEngine.UI.Image");
+                UnityProperties.Set(img, "set_raycastTarget", false);
+                try { UnityProperties.Set(img, "set_color", c); } catch { }
+                var r = Unity.Call(img, "get_rectTransform");
+                UnityProperties.Set(r, "set_anchorMin", top); UnityProperties.Set(r, "set_anchorMax", top); UnityProperties.Set(r, "set_pivot", top);
+                UnityProperties.Set(r, "set_anchoredPosition", new Vector2(x, -y)); UnityProperties.Set(r, "set_sizeDelta", new Vector2(w, h));
+                go.AttachTo(proot!.Transform);
+                if (keep) pFill = r;
+            }
+            Box("Panel", left, y0, width, panelH, new Color(0.08f, 0.09f, 0.12f, 0.95f));
+            pBarW = width - 60f;
+            Box("BarBack", left + 30f, y0 + 82f, pBarW, 30f, new Color(0.25f, 0.27f, 0.33f, 1f));
+            Box("BarFill", left + 30f, y0 + 82f, 1f, 30f, new Color(0.36f, 0.89f, 0.55f, 1f), keep: true);
+            Text(font, "<size=130%><color=#5BE38C><b>" + title + "</b></color></size>", left + 15f, y0 + 12f, width - 30f, 44f);
+            pText = Text(font, total > 0 ? $"<b>0.0 MB / {PMb(total)}   (0%)</b>" : "<b>0.0 MB</b>", left + 15f, y0 + 50f, width - 30f, 30f, 22f);
+        }
+        catch { try { proot?.Dispose(); } catch { } proot = null; }
+    }
+
+    /// <summary>A centred text in the progress panel; returns the TextMeshPro so the text can be changed later.</summary>
+    static nint Text(nint font, string rich, float x, float y, float w, float h, float size = 24f)
+    {
+        using var go = OwnedGameObject.Create("Words");
+        var tmp = go.AddComponent("TMPro.TextMeshProUGUI");
+        Unity.Call(tmp, "set_font", font);
+        UnityProperties.Set(tmp, "set_raycastTarget", false);
+        UnityProperties.Set(tmp, "set_richText", true);
+        UnityProperties.Set(tmp, "set_alignment", Unity.Class("TMPro.TextAlignmentOptions").Field("Center").Get<int>(0));
+        UnityProperties.Set(tmp, "set_fontSize", size);
+        try { UnityProperties.Set(tmp, "set_color", new Color(1, 1, 1, 1)); UnityProperties.Set(tmp, "set_outlineWidth", 0.2f); UnityProperties.Set(tmp, "set_outlineColor", new Color32(10, 10, 24, 255)); } catch { }
+        Unity.Call(tmp, "set_text", Il2Cpp.String(rich));
+        Place(Unity.Call(tmp, "get_rectTransform"), x, y, w, h);
+        go.AttachTo(proot!.Transform);
+        return tmp;
     }
 }

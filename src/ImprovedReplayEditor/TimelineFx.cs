@@ -3375,7 +3375,14 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         r.Add(new("Aim at the rider", f.AimRider ? "ON" : "OFF", -1f, f.AimRider, (d, m) => { if (f.AimRider != d > 0) FreeToggleAim(f); }, null, () => FreeToggleAim(f)));
         if (drone)
         {
-            for (var i = 0; i < DroneSliders.Length; i++) { var q = DroneSliders[i]; var k = i; r.Add(sl("Drone: " + q.Name, DroneGet(f, k), q.Min, q.Max, q.Step, q.Dec, false, v => FreeSetDrone(f, k, v), null)); }
+            // Only what the chosen drone mode uses: the flight settings (distance, altitude, angle, reactivity, lead, orbit, hover, bank, shake) are for a drone that follows the rider;
+            // a static drone only has its model size (and no size when there is no model).
+            for (var i = 0; i < DroneSliders.Length; i++)
+            {
+                if (!f.Follow && i != 10) continue;
+                if (i == 10 && f.Dk == 0) continue;
+                var q = DroneSliders[i]; var k = i; r.Add(sl("Drone: " + q.Name, DroneGet(f, k), q.Min, q.Max, q.Step, q.Dec, false, v => FreeSetDrone(f, k, v), null));
+            }
         }
         for (var i = 0; i < SwaySliders.Length; i++) { var q = SwaySliders[i]; var k = 11 + i; r.Add(sl(q.Name, DroneGet(f, k), q.Min, q.Max, q.Step, q.Dec, false, v => FreeSetDrone(f, k, v), null)); }
         if (drone) { r.Add(new("Remove this light", "", -1f, false, null, null, () => FreeRemove(ci))); return r; }

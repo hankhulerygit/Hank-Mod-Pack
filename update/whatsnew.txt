@@ -1,6 +1,9 @@
 Hank Mod Pack 2.2
 - Winch in its own Custom objects folder, with your own winch models and a rope point you choose.
 - Hue shift for custom objects; objects can carry other objects.
+- Saved layouts now show up in every replay clip.
+- Replay drone: only the settings of its mode are shown.
+- Update window: download bar with the file size, button pictures.
 - Static drone that watches the rider, Hank skin by default.
-- Bigger, resizable menus; Jibbers themes and Lacquer font by default.
-- Optional anonymous user count (asked once).
+- Jibbers theme and Lacquer font by default; bigger, resizable menus.
+- Optional anonymous count (asked once), updates included.
