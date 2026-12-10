@@ -39,7 +39,7 @@ public sealed unsafe partial class LookAroundMod
     /// <summary>The quick menu's camera actions (only for the shortcut sets: the game's console cannot run them).</summary>
     static readonly (string Label, string Command)[] CameraChoices =
     {
-        ("POV camera", "cam:POV"), ("Follow cam", "cam:Follow cam"), ("Drone camera", "cam:Drone"), ("Game camera", "cam:Game camera"),
+        ("POV camera", "cam:POV"), ("Follow cam", "cam:Follow cam"), ("Drone camera", "cam:Drone"), ("Game camera", "cam:Game camera"), ("Quick menu button on / off", "ui:guide"),
     };
 
     /// <summary>The name shown for a command (pinned ones have a friendly name; the command itself is unchanged).</summary>
@@ -79,6 +79,7 @@ public sealed unsafe partial class LookAroundMod
     string RunAny(string command)
     {
         if (command.StartsWith("cam:")) { PlayCamerasMod.Instance?.Select(command[4..]); Log($"quick menu: camera -> {command[4..]} (shortcut)"); return ""; }
+        if (command == "ui:guide") { var h = Guide.ToggleHidden(); Toast.Show("Quick menu button: " + (h ? "hidden" : "shown"), 2f); return ""; }
         return GameConsole.Run(command, m => Log(m));
     }
 

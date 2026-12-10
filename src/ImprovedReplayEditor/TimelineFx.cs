@@ -654,7 +654,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         return clip.IsNull ? 0 : clip.Raw.bdlf;
     }
 
-    int trimWant = -1; float trimUntil; int trimFixes;
+    int trimWant = -1; float trimUntil; int trimFixes; int trimLaterFrame = -1; float trimLaterAt;
     int pendingFxFrame = -1; float pendingFxAt; int lastGameCount = -1; float nextGameWatch; List<int> lastGameFrames = new();
 
     /// <summary>The first keyframe of the game's own timeline (when the clip has no keyframe at all yet) also moves the trim start onto it.</summary>
@@ -670,7 +670,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             {
                 var frame = g.Min(x => x.bdme);
                 Log($"TLFX: first game keyframe at frame {frame}");
-                TrimStartTo(frame);
+                trimLaterFrame = frame; trimLaterAt = Unity.Time + 1.0f;   // not in the very moment the game builds its keyframe (the logs of two crashes ended right there)
             }
             // A keyframe added on the game's timeline (one more than before) also adds an effect keyframe there (empty; Triangle on the FX timeline deletes it).
             var frames = g.Select(x => (int)x.bdme).ToList();
@@ -678,9 +678,10 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             {
                 var added = frames.Where(f => !lastGameFrames.Contains(f)).ToList();
                 // Not in the same moment as the game builds its own keyframe (the log of a crash ended right there): half a second later.
-                if (added.Count == 1 && !keys.Any(o => Math.Abs(o.Frame - added[0]) <= 1)) { pendingFxFrame = added[0]; pendingFxAt = Unity.Time + 0.5f; }
+                if (added.Count == 1 && !keys.Any(o => Math.Abs(o.Frame - added[0]) <= 1)) { pendingFxFrame = added[0]; pendingFxAt = Unity.Time + 1.5f; }
             }
-            if (pendingFxFrame >= 0 && Unity.Time >= pendingFxAt)
+            if (trimLaterFrame >= 0 && Unity.Time >= trimLaterAt) { var tf = trimLaterFrame; trimLaterFrame = -1; TrimStartTo(tf); }
+            if (pendingFxFrame >= 0 && Unity.Time >= pendingFxAt + (trimLaterFrame >= 0 ? 1f : 0f))
             {
                 var pf = pendingFxFrame; pendingFxFrame = -1;
                 if (frames.Contains(pf) && !keys.Any(o => Math.Abs(o.Frame - pf) <= 1))
@@ -2216,7 +2217,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     {
         try
         {
-            if (f.Follow || f.Sdr || f.Lm <= 0 || f.Lm > LampModels.Length) { if (f.LBody != null) LampModelDrop(f); return; }
+            if (f.Lm <= 0 || f.Lm > LampModels.Length || ((f.Follow || f.Sdr) && DroneHidden(f))) { if (f.LBody != null) LampModelDrop(f); return; }   // a drone can carry a lamp model too (not in its own view)
             var tint = f.Cr * 1000f + f.Cg * 100f + f.Cb;
             if (f.LBuilt != f.Lm || Math.Abs(f.LTint - tint) > 0.5f || f.LBody == null || Unity.IsNull(f.LBody.Target))
             {
@@ -3337,9 +3338,15 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 r.Add(sl("Drone light: red", dl.DvLcr, 0f, 1f, 0.02f, 2, false, v => dl.Set("dv_lcr", v), null));
                 r.Add(sl("Drone light: green", dl.DvLcg, 0f, 1f, 0.02f, 2, false, v => dl.Set("dv_lcg", v), null));
                 r.Add(sl("Drone light: blue", dl.DvLcb, 0f, 1f, 0.02f, 2, false, v => dl.Set("dv_lcb", v), null));
+                // the type of light, as for the objects: a lamp model from the Custom objects lights (flood light, lantern...) carried by the drone
+                GameDroneEnsure(); var gl = gameDrone!;
+                r.Add(new("Drone light: model", "\u25C4 " + LampModelNames[Math.Clamp(gl.Lm, 0, LampModelNames.Length - 1)] + " \u25BA", -1f, false, (d, m) => FreeCycleLamp(gl, Math.Sign(d)), null, () => FreeCycleLamp(gl, 1)));
+                if (gl.Lm > 0) r.Add(sl("Drone light: model size", gl.Ls, 0.3f, 4f, 0.1f, 1, false, v => { gl.Ls = v; FreeStore(gl); }, null));
             }
             // the game drone itself (the one the Drone view films from): model and flight settings, keyed like the drone lights
-            if (inReplay && !freeLights.Any(l => l.Vw && l.Go != null))
+            var selView = DroneViewIndex();   // 0 Off, 1 game drone, 2 game drone + light, 3.. a placed drone: only the settings of the drone that is selected are listed
+            var showGame = selView == 1 || selView == 2 || (selView == 0 && FreeIdx(true).Count == 0);
+            if (inReplay && showGame && !freeLights.Any(l => l.Vw && l.Go != null))
             {
                 GameDroneEnsure(); var g = gameDrone!;
                 r.Add(new("Game drone model", "\u25C4 " + DroneModelNames[Math.Clamp(g.Dk, 0, DroneModelNames.Length - 1)] + " \u25BA", -1f, false, (d, m) => { g.Dt = 0; g.Dk = ((g.Dk + Math.Sign(d)) % DroneModelNames.Length + DroneModelNames.Length) % DroneModelNames.Length; }, null, () => { g.Dt = 0; g.Dk = (g.Dk + 1) % DroneModelNames.Length; }));
@@ -3351,15 +3358,18 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (!drone) r.Add(new("Place a light ahead", $"{freeAhead:0} m", -1f, false, (d, m) => freeAhead = Math.Clamp(freeAhead + d * 1f * m, 1f, 500f), null, FreeAddAhead));
         if (!drone) r.Add(new("Delete the game keyframe here", "", -1f, false, null, null, DeleteGameKeyframeHere));
         var idxs = FreeIdx(drone);
+        var selViewP = drone ? DroneViewIndex() : 0;
+        if (drone && (selViewP == 1 || selViewP == 2)) return r;   // the game drone is the selected one: the placed drones are not listed
+        if (drone && selViewP >= 3) { var vl = freeLights.Where(x => x.Follow || x.Sdr).ElementAtOrDefault(selViewP - 3); if (vl != null) freeSel = freeLights.IndexOf(vl); }
         if (idxs.Count > 0 && !idxs.Contains(freeSel)) freeSel = idxs[0];
         var f = idxs.Count == 0 ? null : FreeCur();
         if (f == null) { r.Add(new(drone ? "No drone light yet: it flies with the rider" : "No free light yet: it is placed at the camera and stays there", "", -1f, false, null, null, null)); return r; }
         int n = idxs.Count, ci = freeSel, lp = idxs.IndexOf(freeSel);
-        r.Add(new("Light", $"\u25C4 {lp + 1} / {n} \u25BA", -1f, false, (d, m) => FreeStepSel(Math.Sign(d), drone), null, () => FreeStepSel(1, drone)));
+        if (!(drone && selViewP >= 3)) r.Add(new("Light", $"\u25C4 {lp + 1} / {n} \u25BA", -1f, false, (d, m) => FreeStepSel(Math.Sign(d), drone), null, () => FreeStepSel(1, drone)));
         r.Add(new("Move to the camera", "", -1f, false, null, null, () => FreeMoveToCamera(f)));
         r.Add(new("Light", f.On ? "ON" : "OFF", -1f, f.On, (d, m) => { f.On = d > 0; FreeApply(f); FreeStore(f); }, null, () => { f.On = !f.On; FreeApply(f); FreeStore(f); }));
         if (drone) r.Add(new("Drone model", "\u25C4 " + DroneModelNames[Math.Clamp(f.Dk, 0, DroneModelNames.Length - 1)] + " \u25BA", -1f, false, (d, m) => FreeCycleModel(f, Math.Sign(d)), null, () => FreeCycleModel(f, 1)));
-        if (!drone) { r.Add(new("Lamp model", "\u25C4 " + LampModelNames[Math.Clamp(f.Lm, 0, LampModelNames.Length - 1)] + " \u25BA", -1f, false, (d, m) => FreeCycleLamp(f, Math.Sign(d)), null, () => FreeCycleLamp(f, 1))); if (f.Lm > 0) r.Add(sl("Lamp size", f.Ls, 0.3f, 4f, 0.1f, 1, false, v => { f.Ls = v; FreeStore(f); FreePlace(f); }, null)); }
+        { r.Add(new(drone ? "Light model" : "Lamp model", "\u25C4 " + LampModelNames[Math.Clamp(f.Lm, 0, LampModelNames.Length - 1)] + " \u25BA", -1f, false, (d, m) => FreeCycleLamp(f, Math.Sign(d)), null, () => FreeCycleLamp(f, 1))); if (f.Lm > 0) r.Add(sl("Lamp size", f.Ls, 0.3f, 4f, 0.1f, 1, false, v => { f.Ls = v; FreeStore(f); FreePlace(f); }, null)); }
         if (drone && f.Dk >= 2) { var th = DroneTextureList(f.Dk); r.Add(new("Drone texture", "\u25C4 " + (th.Count == 0 ? "Default" : th[Math.Clamp(f.Dt, 0, th.Count - 1)]) + " \u25BA", -1f, false, (d, m) => FreeCycleTexture(f, Math.Sign(d)), null, () => FreeCycleTexture(f, 1))); }
         r.Add(new("Shadows", "\u25C4 " + ShadowNames[f.Shadows] + " \u25BA", -1f, false, (d, m) => { f.Shadows = ((f.Shadows + Math.Sign(d)) % 3 + 3) % 3; FreeApply(f); FreeStore(f); }, null, () => { f.Shadows = (f.Shadows + 1) % 3; FreeApply(f); FreeStore(f); }));
         r.Add(new("Lens (beam pattern)", "\u25C4 " + LensNames[Math.Clamp(f.Lens, 0, LensNames.Length - 1)] + " \u25BA", -1f, false, (d, m) => { f.Lens = ((f.Lens + Math.Sign(d)) % LensNames.Length + LensNames.Length) % LensNames.Length; FreeApply(f); FreeStore(f); }, null, () => { f.Lens = (f.Lens + 1) % LensNames.Length; FreeApply(f); FreeStore(f); }));

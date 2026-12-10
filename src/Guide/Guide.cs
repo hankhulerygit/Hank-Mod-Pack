@@ -11,6 +11,16 @@ namespace HankModPack;
 internal static class Guide
 {
     static long lastFollow; static QuickMenuOverlay? hint; static bool hintOn;
+    static string HiddenFile => System.IO.Path.Combine(PackFiles.Dir, "Settings", "quick_menu_button_hidden.txt");
+    static bool? hidden;
+    /// <summary>The "Quick menu" reminder button can be hidden with a key or button (Quick Actions); it stays hidden until it is switched back on.</summary>
+    internal static bool Hidden { get { hidden ??= File.Exists(HiddenFile); return hidden.Value; } }
+    internal static bool ToggleHidden()
+    {
+        var h = !Hidden; hidden = h;
+        try { Directory.CreateDirectory(System.IO.Path.GetDirectoryName(HiddenFile)!); if (h) File.WriteAllText(HiddenFile, "hidden"); else File.Delete(HiddenFile); } catch { }
+        return h;
+    }
 
     // The follow camera's update only runs while a rider is in a game: that is how "in a game" is known.
     static bool InGame() => !CameraOwnership.InReplay && lastFollow != 0 && Environment.TickCount64 - lastFollow < 700;
@@ -20,7 +30,7 @@ internal static class Guide
         var pad = false;
         for (var slot = 0; slot < 4; slot++) if (Gamepad.Read(slot).Connected) { pad = true; break; }
         // shown while playing; hidden while the quick menu or its pages are open, or an object is in hand
-        var show = pad && InGame() && LookAroundMod.GuideState().Length == 0 && !CustomObjectsStore.Active;
+        var show = pad && !Hidden && InGame() && LookAroundMod.GuideState().Length == 0 && !CustomObjectsStore.Active;
         if (!show) { if (hintOn) { try { hint?.Hide(); } catch { } hintOn = false; } return; }
         hint ??= new QuickMenuOverlay();
         hint.RightSide = false; hint.Compact = true;
