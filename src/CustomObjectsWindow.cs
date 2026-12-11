@@ -269,6 +269,21 @@ public sealed unsafe partial class LookAroundMod
             r.Insert(cands.Count > 0 ? 8 : 7, new("Attach to (click it in the game)", "", null, () => { custEdit = false; overlay.Hide(); overlay.RightSide = false; Store.StartAttachPick(o); Log("custom objects: choosing what " + o.Label + " is attached to"); }));
             if (par != null) r.Insert(cands.Count > 0 ? 9 : 8, new("Detach", "", null, () => { Store.Detach(o); S(o); }));
         }
+        {   // stretch along the object's own axes (on top of the size): sideways, height, forward
+            var si = r.FindIndex(x => x.L == "Size");
+            if (si >= 0)
+            {
+                string Fx(float v) => v.ToString("0.00") + "x";
+                var st = new List<ERow>
+                {
+                    new("Stretch sideways (X)", Fx(o.Sx), (d, m) => { o.Sx = Math.Clamp(o.Sx * (1f + 0.04f * d * m), 0.05f, 20f); S(o); }, () => { o.Sx = 1f; S(o); }),
+                    new("Stretch height (Y)", Fx(o.Sy), (d, m) => { o.Sy = Math.Clamp(o.Sy * (1f + 0.04f * d * m), 0.05f, 20f); S(o); }, () => { o.Sy = 1f; S(o); }),
+                    new("Stretch forward (Z)", Fx(o.Sz), (d, m) => { o.Sz = Math.Clamp(o.Sz * (1f + 0.04f * d * m), 0.05f, 20f); S(o); }, () => { o.Sz = 1f; S(o); }),
+                };
+                if (Math.Abs(o.Sx - 1f) + Math.Abs(o.Sy - 1f) + Math.Abs(o.Sz - 1f) > 0.001f) st.Add(new("Reset the stretch", "", null, () => { o.Sx = o.Sy = o.Sz = 1f; S(o); }));
+                r.InsertRange(si + 1, st);
+            }
+        }
         if (o.W == null) r.Insert(1, new("Object / Collision", "\u25C4 Object \u25BA", (d, m) => custTab = 1, () => custTab = 1));
         global::HankModPack.CustomObjectsStore.RopeMarkFor = o;
         if (o.W is { } ww)

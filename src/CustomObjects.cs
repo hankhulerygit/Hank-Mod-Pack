@@ -14,6 +14,8 @@ internal sealed unsafe class CustomInstance
 {
     public int Id; public string Category = "", Name = "";
     public Vector3 Pos; public float Yaw, Pitch, Roll, Scale = 1f;
+    /// <summary>Stretch along the object's own axes (1 = none): the real size on each axis is Scale * Sx / Sy / Sz.</summary>
+    public float Sx = 1f, Sy = 1f, Sz = 1f;
     /// <summary>Collision: 0 none, 1 object, 2 rail, 3 box. Every type is made of boxes (centre and size in the model's units, before the object's size): found from the shape for an object, one around the model for a rail or a box, then edited freely.</summary>
     public int ColType; public bool ColShow; public int ColSel; public List<float[]> ColBoxes = new();   // each box: centre x, y, z then size x, y, z
     public OwnedGameObject? Root, LightGo; public nint LightComp;
@@ -703,10 +705,10 @@ internal static unsafe class CustomObjectsStore
         foreach (var o in Placed)
         {
             if (o == Carrying) continue;
-            var c = new Vector3(o.Pos.X, o.Pos.Y + o.TopY * o.Scale * 0.5f, o.Pos.Z);
+            var c = new Vector3(o.Pos.X, o.Pos.Y + o.TopY * o.Scale * o.Sy * 0.5f, o.Pos.Z);
             var v = new Vector3(c.X - cp.X, c.Y - cp.Y, c.Z - cp.Z); var t = v.X * d.X + v.Y * d.Y + v.Z * d.Z; if (t <= 0) continue;
             var px = v.X - d.X * t; var py = v.Y - d.Y * t; var pz = v.Z - d.Z * t; var dist = (float)Math.Sqrt(px * px + py * py + pz * pz);
-            var rad = Math.Max(0.6f, o.TopY * o.Scale * 0.6f);
+            var rad = Math.Max(0.6f, Math.Max(o.TopY * o.Sy, Math.Max(o.Sx, o.Sz)) * o.Scale * 0.6f);
             if (dist <= rad && t < bestT) { best = o; bestT = t; }
         }
         return best;
@@ -719,11 +721,11 @@ internal static unsafe class CustomObjectsStore
     {
         if (!CameraPose(out var cp, out var cq)) return false;
         var fw = Rotate(cq, new Vector3(0, 0, 1));
-        var mid = new Vector3(o.Pos.X, o.Pos.Y + o.TopY * o.Scale * 0.5f, o.Pos.Z);
+        var mid = new Vector3(o.Pos.X, o.Pos.Y + o.TopY * o.Scale * o.Sy * 0.5f, o.Pos.Z);
         var t = (mid.X - cp.X) * fw.X + (mid.Y - cp.Y) * fw.Y + (mid.Z - cp.Z) * fw.Z; if (t < 0.5f) return false;
         var p = new Vector3(cp.X + fw.X * t, cp.Y + fw.Y * t, cp.Z + fw.Z * t);
         var l = Rotate(Conj(RotOf(o)), new Vector3(p.X - o.Pos.X, p.Y - o.Pos.Y, p.Z - o.Pos.Z)); var sc = Math.Max(o.Scale, 1e-4f);
-        o.RopeAt = new Vector3(l.X / sc, l.Y / sc, l.Z / sc); Log($"{o.Label}: rope point set to {o.RopeAt.X:0.00},{o.RopeAt.Y:0.00},{o.RopeAt.Z:0.00}"); return true;
+        o.RopeAt = new Vector3(l.X / (sc * o.Sx), l.Y / (sc * o.Sy), l.Z / (sc * o.Sz)); Log($"{o.Label}: rope point set to {o.RopeAt.X:0.00},{o.RopeAt.Y:0.00},{o.RopeAt.Z:0.00}"); return true;
     }
     /// <summary>The object waiting to be attached: the next object clicked in the game (it glows when aimed at) becomes its parent.</summary>
     internal static CustomInstance? AttachFor; internal static bool AttachChildren;
@@ -1134,7 +1136,7 @@ internal static unsafe class CustomObjectsStore
     {
         var p = ParentOf(i); if (p == null) { i.ParentId = 0; return; }
         var pr = RotOf(p); var l = Rotate(Conj(pr), new Vector3(i.Pos.X - p.Pos.X, i.Pos.Y - p.Pos.Y, i.Pos.Z - p.Pos.Z)); var sc = Math.Max(p.Scale, 1e-4f);
-        i.LPos = new Vector3(l.X / sc, l.Y / sc, l.Z / sc); i.LRot = Mul(Conj(pr), RotOf(i)); i.LScale = i.Scale / sc;
+        i.LPos = new Vector3(l.X / (sc * p.Sx), l.Y / (sc * p.Sy), l.Z / (sc * p.Sz)); i.LRot = Mul(Conj(pr), RotOf(i)); i.LScale = i.Scale / sc;
     }
     /// <summary>The children follow their parent: position, turn and size.</summary>
     static void DriveChildren(CustomInstance parent, int depth = 0)
@@ -1142,7 +1144,7 @@ internal static unsafe class CustomObjectsStore
         if (depth > 20) return;
         foreach (var c in Placed.Where(c => c.ParentId == parent.Id).ToList())
         {
-            var pr = RotOf(parent); var off = Rotate(pr, new Vector3(c.LPos.X * parent.Scale, c.LPos.Y * parent.Scale, c.LPos.Z * parent.Scale));
+            var pr = RotOf(parent); var off = Rotate(pr, new Vector3(c.LPos.X * parent.Scale * parent.Sx, c.LPos.Y * parent.Scale * parent.Sy, c.LPos.Z * parent.Scale * parent.Sz));
             c.Pos = new Vector3(parent.Pos.X + off.X, parent.Pos.Y + off.Y, parent.Pos.Z + off.Z); c.Rot = Mul(pr, c.LRot); c.UseRot = true; c.Scale = parent.Scale * c.LScale;
             Update0(c); DriveChildren(c, depth + 1);
         }
@@ -1158,13 +1160,13 @@ internal static unsafe class CustomObjectsStore
         try
         {
             if (i.Root == null || Unity.IsNull(i.Root.Target)) { if (!Rebuild(i)) return; }
-            var rot = i.UseRot ? i.Rot : Mul(Euler(0, i.Yaw, 0), Euler(i.Pitch, 0, i.Roll)); var pos = i.Pos; var sc = new Vector3(i.Scale, i.Scale, i.Scale);
+            var rot = i.UseRot ? i.Rot : Mul(Euler(0, i.Yaw, 0), Euler(i.Pitch, 0, i.Roll)); var pos = i.Pos; var sc = new Vector3(i.Scale * i.Sx, i.Scale * i.Sy, i.Scale * i.Sz);
             Unity.Call(i.Root!.Transform, "set_position", (nint)(&pos)); Unity.Call(i.Root.Transform, "set_rotation", (nint)(&rot)); Unity.Call(i.Root.Transform, "set_localScale", (nint)(&sc));
             if (i.DroneId != 0) { try { global::TimelineFx.TimelineFxMod.DroneObjPlace(i.DroneId, pos, rot); } catch { } }
             var vis = (byte)(i.Visible && !i.Hidden ? 1 : 0); Unity.Call(i.Root.Target, "SetActive", (nint)(&vis));
             if (!i.HasLight) { if (i.LightGo != null) { try { i.LightGo.Dispose(); } catch { } i.LightGo = null; i.LightComp = 0; } return; }
             if (i.LightGo == null || Unity.IsNull(i.LightGo.Target)) { i.LightGo = OwnedGameObject.Create("Hank.CustomLight " + i.Id); i.LightComp = i.LightGo.AddComponent("UnityEngine.Light"); i.LensApplied = -1; }
-            var lp = pos + Rotate(rot, new Vector3(i.Lx * i.Scale, i.Ly * i.Scale, i.Lz * i.Scale)); var lr = Mul(rot, Mul(Euler(0, i.LYaw, 0), Euler(i.LPitch, 0, 0)));
+            var lp = pos + Rotate(rot, new Vector3(i.Lx * i.Scale * i.Sx, i.Ly * i.Scale * i.Sy, i.Lz * i.Scale * i.Sz)); var lr = Mul(rot, Mul(Euler(0, i.LYaw, 0), Euler(i.LPitch, 0, 0)));
             Unity.Call(i.LightGo.Transform, "set_position", (nint)(&lp)); Unity.Call(i.LightGo.Transform, "set_rotation", (nint)(&lr));
             var unityI = i.I * Math.Max(0.05f, (i.R / 80f) * (i.R / 80f)); var inner = i.B * (1f - Math.Clamp(i.S, 0f, 1f));
             var c = new Color(i.Cr, i.Cg, i.Cb, 1f); var ty = i.LightType; var shd = i.Shadows; var en = (byte)(i.LightOn && (i.Bk <= 0.01f || (blinkClock * i.Bk) % 1f < Math.Clamp(i.Bd, 1f, 99f) / 100f) ? 1 : 0); var rng = i.R; var ang = i.B; var str = 1f;
@@ -1188,7 +1190,7 @@ internal static unsafe class CustomObjectsStore
     internal static CustomInstance Duplicate(CustomInstance s)
     {
         var l = s.Name == LightOnly || s.Name == Winch.Name || s.Name == DroneName ? null : Load(s.Category, s.Name);
-        var n = new CustomInstance { Id = ++nextId, Category = s.Category, Name = s.Name, Pos = s.Pos, Hidden = s.Hidden, Bk = s.Bk, Bd = s.Bd, Yaw = s.Yaw, Pitch = s.Pitch, Roll = s.Roll, Scale = s.Scale, UseRot = s.UseRot, Rot = s.Rot,
+        var n = new CustomInstance { Id = ++nextId, Category = s.Category, Name = s.Name, Pos = s.Pos, Hidden = s.Hidden, Bk = s.Bk, Bd = s.Bd, Yaw = s.Yaw, Pitch = s.Pitch, Roll = s.Roll, Scale = s.Scale, Sx = s.Sx, Sy = s.Sy, Sz = s.Sz, UseRot = s.UseRot, Rot = s.Rot,
             HasLight = s.HasLight, LightOn = s.LightOn, LightType = s.LightType, I = s.I, R = s.R, B = s.B, S = s.S, Cr = s.Cr, Cg = s.Cg, Cb = s.Cb, Shadows = s.Shadows, Lx = s.Lx, Ly = s.Ly, Lz = s.Lz, LPitch = s.LPitch, LYaw = s.LYaw, TopY = s.TopY, Lens = s.Lens, Hue = s.Hue, RopeAt = s.RopeAt, ColType = s.ColType, ColBoxes = s.ColBoxes.Select(b => (float[])b.Clone()).ToList() };
         if (s.W is { } sw) n.W = new WinchState { Speed = sw.Speed, Pull = sw.Pull, Len = sw.Len, Grab = sw.Grab, Hand = sw.Hand, Wait = sw.Wait };
         Build(n, l); Placed.Add(n); Sel = n; Update(n); return n;
@@ -1252,7 +1254,7 @@ internal static unsafe class CustomObjectsStore
             arr.Add(new JsonObject
             {
                 ["parent"] = saved.FindIndex(p => p.Id == o.ParentId), ["lpx"] = o.LPos.X, ["lpy"] = o.LPos.Y, ["lpz"] = o.LPos.Z, ["lrx"] = o.LRot.X, ["lry"] = o.LRot.Y, ["lrz"] = o.LRot.Z, ["lrw"] = o.LRot.W, ["lsc"] = o.LScale,
-                ["name"] = o.Name, ["x"] = o.Pos.X, ["y"] = o.Pos.Y, ["z"] = o.Pos.Z, ["yaw"] = o.Yaw, ["pitch"] = o.Pitch, ["roll"] = o.Roll, ["scale"] = o.Scale, ["hidden"] = o.Hidden,
+                ["name"] = o.Name, ["x"] = o.Pos.X, ["y"] = o.Pos.Y, ["z"] = o.Pos.Z, ["yaw"] = o.Yaw, ["pitch"] = o.Pitch, ["roll"] = o.Roll, ["scale"] = o.Scale, ["sx"] = o.Sx, ["sy"] = o.Sy, ["sz"] = o.Sz, ["hidden"] = o.Hidden,
                 ["hasLight"] = o.HasLight, ["lightOn"] = o.LightOn, ["type"] = o.LightType, ["intensity"] = o.I, ["range"] = o.R, ["beam"] = o.B, ["soft"] = o.S,
                 ["r"] = o.Cr, ["g"] = o.Cg, ["b"] = o.Cb, ["shadows"] = o.Shadows, ["lx"] = o.Lx, ["ly"] = o.Ly, ["lz"] = o.Lz, ["lpitch"] = o.LPitch, ["lyaw"] = o.LYaw, ["lens"] = o.Lens, ["bk"] = o.Bk, ["bd"] = o.Bd, ["col"] = o.ColType, ["colboxes"] = new JsonArray(o.ColBoxes.Select(b => (JsonNode?)new JsonArray(b.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray())).ToArray()), ["winch"] = o.W != null, ["hue"] = o.Hue, ["wax"] = o.RopeAt.X, ["way"] = o.RopeAt.Y, ["waz"] = o.RopeAt.Z, ["wspeed"] = o.W?.Speed ?? 0f, ["wpull"] = o.W?.Pull ?? 0f, ["wlen"] = o.W?.Len ?? 0f, ["wgrab"] = o.W?.Grab ?? 0f, ["wwait"] = o.W?.Wait ?? 2f, ["whand"] = o.W?.Hand ?? 2,
             });
@@ -1280,7 +1282,7 @@ internal static unsafe class CustomObjectsStore
                 var nm = j["name"]?.GetValue<string>() ?? ""; var isW = nm == Winch.Name; var l = isW ? null : Load("", nm); if (l == null && !isW) continue;
                 var inst = new CustomInstance
                 {
-                    Id = ++nextId, Category = "", Name = nm, Pos = new Vector3(F("x"), F("y"), F("z")), Yaw = F("yaw"), Pitch = F("pitch"), Roll = F("roll"), Scale = F("scale", 1f), Hidden = Bo("hidden", false),
+                    Id = ++nextId, Category = "", Name = nm, Pos = new Vector3(F("x"), F("y"), F("z")), Yaw = F("yaw"), Pitch = F("pitch"), Roll = F("roll"), Scale = F("scale", 1f), Sx = F("sx", 1f), Sy = F("sy", 1f), Sz = F("sz", 1f), Hidden = Bo("hidden", false),
                     HasLight = Bo("hasLight", false), LightOn = Bo("lightOn", true), LightType = (int)F("type"), I = F("intensity", 4), R = F("range", 60), B = F("beam", 100), S = F("soft", 0.2f),
                     Cr = F("r", 1), Cg = F("g", 0.95f), Cb = F("b", 0.8f), Shadows = (int)F("shadows", 2), Lx = F("lx"), Ly = F("ly"), Lz = F("lz"), LPitch = F("lpitch"), LYaw = F("lyaw"), Lens = (int)F("lens"), Bk = F("bk"), Bd = F("bd", 50f), TopY = l?.TopY ?? 0.5f,
                     ColType = (int)F("col", l?.Collision ?? 0), ColBoxes = ReadBoxes(j["colboxes"]), Hue = F("hue"), RopeAt = new Vector3(F("wax"), F("way", 1f), F("waz")),

@@ -1,5 +1,2 @@
 Hank Mod Pack 2.2
-- Replay drones: only the selected drone is listed.
-- Drone lights can use a light model (flood light, lantern...).
-- Fix: crash when adding the first keyframe of a replay clip.
-- Quick Actions: new command to hide / show the Quick menu button.
+- Custom objects: stretch each object along its own X / Y / Z axes (on top of Size), saved in layouts, with collision and attached objects following.
