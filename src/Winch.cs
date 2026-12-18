@@ -250,6 +250,7 @@ internal static unsafe class Winch
 
     static void BuildLoose(CustomInstance inst, WinchState w)
     {
+        Log("build handle+strap #" + inst.Id + ": start");
         w.Dispose0();
         w.Handle = OwnedGameObject.Create("Hank.WinchHandle " + inst.Id);
         w.HandleTr = w.Handle.Transform;
@@ -258,10 +259,13 @@ internal static unsafe class Winch
         Prim(w.HandleTr, 0, new Vector3(-0.172f, 0, 0), new Vector3(0.03f, 0.05f, 0.05f), Id, Black);
         Prim(w.HandleTr, 0, new Vector3(0.172f, 0, 0), new Vector3(0.03f, 0.05f, 0.05f), Id, Black);
         LoadAssets();
+        Log("build handle+strap #" + inst.Id + ": handle done");
         w.Rope = OwnedGameObject.Create("Hank.WinchStrap " + inst.Id);
         w.TubeMesh = Tube.Create(w);
+        Log("build handle+strap #" + inst.Id + ": strap mesh " + (w.TubeMesh != 0));
         w.Seg[0] = Ok(w.TubeMesh) && Ok(ropeMat) ? MeshObj(w.Rope.Transform, w.TubeMesh, ropeMat, new Vector3(0, 0, 0), new Vector3(1, 1, 1)) : Prim(w.Rope.Transform, 3, new Vector3(0, 0, 0), new Vector3(0.05f, 0.01f, 1f), Id, Strap);
         w.Built = true; w.RopeInit = false; w.TopInit = false;
+        Log("build handle+strap #" + inst.Id + ": done");
     }
 
     // ------------------------------------------------------------------ input
@@ -365,7 +369,9 @@ internal static unsafe class Winch
         else if (w.Marker != null) { try { w.Marker.Dispose(); } catch { } w.Marker = null; }
         var fwd = CustomObjectsStore.Rotate(rot, new Vector3(0, 0, -1)); var fwdH = Norm(new Vector3(fwd.X, 0, fwd.Z), new Vector3(0, 0, 1));   // the rope leaves from the red end, on the other side of the drum
         var restPt = new Vector3(anchor.X + fwdH.X * w.Len, anchor.Y, anchor.Z + fwdH.Z * w.Len);
-        var rg = CustomObjectsStore.Ground(new Vector3(restPt.X, anchor.Y + 30f, restPt.Z));
+        // the floor under the resting handle: looked for from just above the winch first, so that in a closed place (a building, a tunnel) the handle lies on the floor and not on the ceiling;
+        // only if that finds nothing (the ground rises above the winch there) from high above
+        var rg = CustomObjectsStore.Ground(new Vector3(restPt.X, anchor.Y + 2f, restPt.Z)) ?? CustomObjectsStore.Ground(new Vector3(restPt.X, anchor.Y + 30f, restPt.Z));
         var restTop = rg is { } gp ? new Vector3(gp.X, gp.Y + 0.03f, gp.Z) : new Vector3(restPt.X, anchor.Y - 0.8f, restPt.Z);
         if (!w.TopInit) { w.Top = restTop; w.TopInit = true; }
 
@@ -554,7 +560,7 @@ internal static unsafe class Winch
         // the snow: the strap never goes under it
         for (var i = 1; i < N; i++)
         {
-            if (CustomObjectsStore.Ground(new Vector3(w.P[i].X, w.P[i].Y + 1.5f, w.P[i].Z)) is { } gp && w.P[i].Y < gp.Y + 0.03f)
+            if (CustomObjectsStore.Ground(new Vector3(w.P[i].X, w.P[i].Y + 0.8f, w.P[i].Z)) is { } gp && w.P[i].Y < gp.Y + 0.03f)
             { w.P[i] = new Vector3(w.P[i].X, gp.Y + 0.03f, w.P[i].Z); w.Prev[i] = new Vector3(w.Prev[i].X, Math.Max(w.Prev[i].Y, gp.Y + 0.03f), w.Prev[i].Z); }
         }
         Tube.Update(w);

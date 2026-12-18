@@ -150,6 +150,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             try
             {
                 menuTitle[self] = arg0 == 0 ? "" : Il2Cpp.ReadString(arg0);
+                if (inReplay) Log("TLFX: replay menu opened: '" + menuTitle[self] + "'");
                 if (!menuTitle[self].StartsWith("Keyframe", StringComparison.OrdinalIgnoreCase) && envOpts.Count == 0) envScanAt = Unity.Time + 1.5f;
                 if (!menuTitle[self].StartsWith("Keyframe", StringComparison.OrdinalIgnoreCase)) { fxHoldUntil = Unity.Time + 1.5f; nextFxScan = Math.Max(nextFxScan, Unity.Time + 1.5f); }
                 menuTouched[self] = Unity.Time;
@@ -744,7 +745,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     FxKey? Selected()
     {
         if (keys.Count == 0) return null;
-        const float tol = 0.75f;   // exactly this frame: keyframes can sit on every frame (the old tolerance, 0.2 % of the clip, took a keyframe up to ~100 frames away for the one under the playhead)
+        const float tol = 1.6f;   // the frame under the playhead, give or take rounding (a keyframe placed from the game's own keyframe could sit one frame away from the playhead's rounded frame and never showed as selected); before: exactly this frame: keyframes can sit on every frame (the old tolerance, 0.2 % of the clip, took a keyframe up to ~100 frames away for the one under the playhead)
         FxKey? best = null; var bd = float.MaxValue;
         foreach (var k in keys)
         {
@@ -766,13 +767,24 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         focusMuted = on;
     }
 
+    /// <summary>The game's export (video render) screen is open: the effects window and the pad focus stay out of its way and give its controls back.</summary>
+    bool ExportUiOpen()
+    {
+        foreach (var (m, t) in menuTitle)
+        {
+            if (Unity.IsNull(m) || t.IndexOf("xport", StringComparison.OrdinalIgnoreCase) < 0 && t.IndexOf("render", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            try { if (Unity.Call<bool>(m, "get_isActiveAndEnabled")) return true; } catch { return true; }
+        }
+        return false;
+    }
+
     void PadFocusTick(bool panelOpen)
     {
         PadButton b = 0; float lt = 0;
         for (var slot = 0; slot < 4; slot++) { var pad = Gamepad.Read(slot); if (pad.Connected) { b |= pad.Buttons; lt = Math.Max(lt, pad.LeftTrigger); } }
         var prevB = focusPrev; var press = b & ~prevB; var rel = prevB & ~b; focusPrev = b;
         var ok = inReplay && Enabled && FxWindowOn && StripOn && strip.Count > 0;
-        if (!ok || panelOpen || fxOpen || fxStandaloneReq) { padFocus = false; padLevel = 0; SetFocusMute(false); return; }
+        if (!ok || panelOpen || fxOpen || fxStandaloneReq || ExportUiOpen()) { padFocus = false; padLevel = 0; SetFocusMute(false); return; }
         var both = b.HasFlag(PadButton.LeftShoulder) && b.HasFlag(PadButton.RightShoulder);
         if (both && (press.HasFlag(PadButton.LeftShoulder) || press.HasFlag(PadButton.RightShoulder))) { padFocus = !padFocus; padLevel = 0; Log("TLFX: pad focus on the FX timeline: " + padFocus); }
         if (!padFocus) { SetFocusMute(false); return; }
@@ -5286,6 +5298,14 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         {
             if (!t.StartsWith("Keyframe #", StringComparison.OrdinalIgnoreCase) || Unity.IsNull(m)) continue;
             try { if (Unity.Call<bool>(m, "get_isActiveAndEnabled")) { panelOpen = true; break; } } catch { panelOpen = true; break; }
+        }
+        if (ExportUiOpen())
+        {   // exporting: no effects window, and the game's controls are handed back untouched
+            if (fxOpen || fxStandalone || fxStandaloneReq || fxEdit) { fxOpen = false; fxStandalone = false; fxStandaloneReq = false; fxEdit = false; fxView?.Hide(); fxWinSig = ""; Log("TLFX: export screen open: effects window closed"); }
+            try { if (fxMuted) { fxMute?.Restore(); fxMuted = false; } } catch { }
+            SetFocusMute(false); padFocus = false;
+            if (fxHintOn) { fxHint?.Hide(); fxHintOn = false; }
+            return;
         }
         var gamePanel = panelOpen;
         panelOpen = gamePanel || fxStandalone;
