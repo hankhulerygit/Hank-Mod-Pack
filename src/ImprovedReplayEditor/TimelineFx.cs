@@ -763,8 +763,10 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     void SetFocusMute(bool on)
     {
         if (on == focusMuted) return;
+        Log("TLFX: pad focus: " + (on ? "muting" : "giving back") + " the game's input...");   // crash trail: the last line of a log that ends here shows where the game stopped
         try { focusMute ??= new JoinSpawn.RewiredMute { IncludeUi = true }; if (on) focusMute.Mute(false); else focusMute.Restore(); } catch (Exception e) { LogOnce("focusmute", e); }
         focusMuted = on;
+        Log("TLFX: pad focus: input " + (on ? "muted" : "given back"));
     }
 
     /// <summary>The game's export (video render) screen is open: the effects window and the pad focus stay out of its way and give its controls back.</summary>
