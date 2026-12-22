@@ -209,6 +209,11 @@ public sealed unsafe partial class LookAroundMod
             if (n > 0)
             {
                 if (o.ColBoxes[o.ColSel].Length < 9) { var nb = new float[9]; Array.Copy(o.ColBoxes[o.ColSel], nb, 6); o.ColBoxes[o.ColSel] = nb; }
+                if (o.ColType == 2 && o.ColBoxes[o.ColSel].Length < 10)
+                {   // a rail: its long side is fixed now, so making the box thicker than it is long no longer turns the rail by 90 degrees
+                    var ob = o.ColBoxes[o.ColSel]; var nb = new float[10]; Array.Copy(ob, nb, ob.Length);
+                    nb[9] = (ob[3] >= ob[4] && ob[3] >= ob[5] ? 0 : ob[4] >= ob[5] ? 1 : 2) + 1; o.ColBoxes[o.ColSel] = nb;
+                }
                 var b = o.ColBoxes[o.ColSel];
                 void Bx(string name, int idx, float step, float min, float max) => r.Add(new(name, (b[idx] * o.Scale).ToString("0.00") + " m", (d, m) => b[idx] = Math.Clamp(b[idx] + d * step * m / Math.Max(o.Scale, 0.01f), min, max), null));
                 Bx("Box length (side to side)", 3, 0.05f, 0.02f, 200f); Bx("Box height", 4, 0.05f, 0.02f, 200f); Bx("Box width (front to back)", 5, 0.05f, 0.02f, 200f);

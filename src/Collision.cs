@@ -413,7 +413,7 @@ internal static unsafe class ObjectCollision
     static (Quaternion Rot, float Radius, float Half) RailShape(float[] b, float scale, Quaternion rot)
     {
         float sx = Math.Max(0.02f, b[3] * scale), sy = Math.Max(0.02f, b[4] * scale), sz = Math.Max(0.02f, b[5] * scale);
-        var axis = sx >= sy && sx >= sz ? 0 : sy >= sz ? 1 : 2;
+        var axis = b.Length >= 10 && b[9] > 0.5f ? Math.Clamp((int)(b[9] + 0.5f) - 1, 0, 2) : sx >= sy && sx >= sz ? 0 : sy >= sz ? 1 : 2;   // b[9]: the axis fixed once the box is edited, so a box made thicker than long does not turn the rail by 90 degrees
         var longHalf = (axis == 0 ? sx : axis == 1 ? sy : sz) / 2; var o1 = axis == 0 ? sy : sx; var o2 = axis == 2 ? sy : sz;
         var rad = Math.Clamp(Math.Min(o1, o2) / 2, 0.03f, 0.3f); rad = Math.Min(rad, longHalf);
         // the capsule of the game lies along its own Y axis (seen in the videos: it stood upright when it was set along Z)

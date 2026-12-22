@@ -1027,7 +1027,7 @@ internal static unsafe class CustomObjectsStore
     static List<float[]> ReadBoxes(JsonNode? n)
     {
         var r = new List<float[]>();
-        try { if (n is JsonArray a) foreach (var b in a.OfType<JsonArray>()) { var f = b.Select(x => (float)x!.GetValue<double>()).ToArray(); if (f.Length == 6 || f.Length == 9) r.Add(f); } } catch { }
+        try { if (n is JsonArray a) foreach (var b in a.OfType<JsonArray>()) { var f = b.Select(x => (float)x!.GetValue<double>()).ToArray(); if (f.Length == 6 || f.Length == 9 || f.Length == 10) r.Add(f); } } catch { }
         return r;
     }
     internal static nint MeshOf(CustomInstance i) { try { return Load(i.Category, i.Name)?.Mesh ?? 0; } catch { return 0; } }
