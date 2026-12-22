@@ -243,6 +243,20 @@ internal static unsafe class CustomObjectsStore
                 if (File.Exists(fj) && File.ReadAllText(fj).Contains("\"collision\"")) { File.WriteAllText(fj, "{}"); Log("object dropper: Flatrail no longer starts with a collider"); }
             }
             catch (Exception e) { Log("object dropper: Flatrail.json: " + e.Message); }
+            // the rail pipes (22 Dec): the Pvc Pipe is a new straight round tube, and the Concrete Pipe / Steelbeam shine less: their files are replaced once (the saved collisions stay)
+            try
+            {
+                if (!PackFiles.Done("co_rails_refresh_1"))
+                {
+                    foreach (var e in zip.Entries.Where(e => e.Length > 0 && (e.FullName.StartsWith("Pvc Pipe/") || e.FullName.EndsWith("_roughness.png") && (e.FullName.StartsWith("Concrete Pipe/") || e.FullName.StartsWith("Steelbeam/")))))
+                    {
+                        var fol = ObjDir(e.FullName.Split('/')[0]); if (!Directory.Exists(fol)) continue;
+                        using var es = e.Open(); using var of = File.Create(System.IO.Path.Combine(fol, System.IO.Path.GetFileName(e.FullName))); es.CopyTo(of);
+                    }
+                    PackFiles.MarkDone("co_rails_refresh_1"); Log("object dropper: rail pipes refreshed");
+                }
+            }
+            catch (Exception e) { Log("object dropper: rail pipes: " + e.Message); }
             if (todo.Count == 0) return;
             foreach (var g in todo)
             {

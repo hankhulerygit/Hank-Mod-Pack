@@ -44,7 +44,7 @@ internal static unsafe class ObjectCollision
         catch (Exception e) { Log("shape types: " + e.Message); }
     }   // Mujoco.MjShapeComponent.ShapeTypes (the probe logs the real value of the game's own geoms)
 
-    sealed class Col { public List<OwnedGameObject> Gos = new(); public List<OwnedGameObject> Vis = new(); public List<(nint Geom, nint Box)> Parts = new(); public OwnedGameObject? Parent; public nint Clone, CloneRail; public int Type = -1; public string Sig = "", VisSig = ""; public Dictionary<int, string> VisSigs = new(); }
+    sealed class Col { public List<OwnedGameObject> Gos = new(); public List<OwnedGameObject> Vis = new(); public List<(nint Geom, nint Box)> Parts = new(); public OwnedGameObject? Parent; public bool VisRound; public nint Clone, CloneRail; public int Type = -1; public string Sig = "", VisSig = ""; public Dictionary<int, string> VisSigs = new(); }
     static readonly Dictionary<CustomInstance, Col> cols = new();
     static readonly Dictionary<string, List<float[]>> autoCache = new();
     static bool diagMade; static bool rebuild; static float lastRebuild, changeAt, probeAt; static bool probed; static string? lastErr; static bool markerFailed;
@@ -415,7 +415,7 @@ internal static unsafe class ObjectCollision
         float sx = Math.Max(0.02f, b[3] * scale), sy = Math.Max(0.02f, b[4] * scale), sz = Math.Max(0.02f, b[5] * scale);
         var axis = sx >= sy && sx >= sz ? 0 : sy >= sz ? 1 : 2;
         var longHalf = (axis == 0 ? sx : axis == 1 ? sy : sz) / 2; var o1 = axis == 0 ? sy : sx; var o2 = axis == 2 ? sy : sz;
-        var rad = Math.Clamp(Math.Min(o1, o2) / 2, 0.03f, 0.12f); rad = Math.Min(rad, longHalf);
+        var rad = Math.Clamp(Math.Min(o1, o2) / 2, 0.03f, 0.3f); rad = Math.Min(rad, longHalf);
         // the capsule of the game lies along its own Y axis (seen in the videos: it stood upright when it was set along Z)
         var r = axis == 1 ? rot : axis == 2 ? CustomObjectsStore.Mul(rot, CustomObjectsStore.Euler(90, 0, 0)) : CustomObjectsStore.Mul(rot, CustomObjectsStore.Euler(0, 0, -90));
         return (r, rad, Math.Max(0.01f, longHalf - rad));
@@ -535,14 +535,20 @@ internal static unsafe class ObjectCollision
     {
         var want = i.ColShow && i.ColType != 0 && i.Visible && i.W == null && editSel == i && Unity.Time - editAt < 0.3f;   // drawn only while this object is open in the edit window
         if (!want) { if (c.Vis.Count > 0) DisposeAll(c.Vis); c.VisSig = ""; return; }
-        if (c.Vis.Count != i.ColBoxes.Count || c.Vis.Any(v => Unity.IsNull(v.Target))) { DisposeAll(c.Vis); c.VisSig = ""; foreach (var _ in i.ColBoxes) { if (MakeVis() is { } v) c.Vis.Add(v); } }
+        if (c.Vis.Count != i.ColBoxes.Count || c.VisRound != (i.ColType == 2) || c.Vis.Any(v => Unity.IsNull(v.Target))) { DisposeAll(c.Vis); c.VisSig = ""; c.VisRound = i.ColType == 2; foreach (var _ in i.ColBoxes) { if (MakeVis(c.VisRound) is { } v) c.Vis.Add(v); } }
         var rot = RotOf(i); var colorDirty = c.VisSig != "x"; c.VisSig = "x"; if (colorDirty) c.VisSigs.Clear();
         for (var k = 0; k < c.Vis.Count && k < i.ColBoxes.Count; k++)
         {
             var b = i.ColBoxes[k];
             var pos = i.Pos + CustomObjectsStore.Rotate(rot, new Vector3(b[0] * i.Scale * i.Sx, b[1] * i.Scale * i.Sy, b[2] * i.Scale * i.Sz));
             var size = new Vector3(Math.Max(0.01f, b[3] * i.Scale * i.Sx), Math.Max(0.01f, b[4] * i.Scale * i.Sy), Math.Max(0.01f, b[5] * i.Scale * i.Sz));
-            Unity.Call(c.Vis[k].Transform, "set_position", (nint)(&pos)); var vrot = BoxRot(b, rot); Unity.Call(c.Vis[k].Transform, "set_rotation", (nint)(&vrot)); Unity.Call(c.Vis[k].Transform, "set_localScale", (nint)(&size));
+            if (c.VisRound)
+            {   // a rail is round (a capsule along the box's long side): drawn as a round tube of the same radius and length, not as the box
+                var (grot, rad, half) = RailShape(b, i.Scale, BoxRot(b, rot)); var cpos = PiecePos(i, b, rot, true, rad); var csize = new Vector3(rad * 2f, half + rad, rad * 2f);
+                Unity.Call(c.Vis[k].Transform, "set_position", (nint)(&cpos)); Unity.Call(c.Vis[k].Transform, "set_rotation", (nint)(&grot)); Unity.Call(c.Vis[k].Transform, "set_localScale", (nint)(&csize));
+            }
+            else
+            { Unity.Call(c.Vis[k].Transform, "set_position", (nint)(&pos)); var vrot = BoxRot(b, rot); Unity.Call(c.Vis[k].Transform, "set_rotation", (nint)(&vrot)); Unity.Call(c.Vis[k].Transform, "set_localScale", (nint)(&size)); }
             var sel = k == i.ColSel; var a0 = sel ? 0.55f : 0.28f;
             var col = i.ColType == 2 ? new Color(1f, 0.5f, 0.05f, a0) : i.ColType == 3 ? new Color(0.2f, 0.55f, 1f, a0) : new Color(0.2f, 0.9f, 0.3f, a0);   // rail orange, box blue, object green
             var csig = $"{i.ColType}|{sel}|{k}"; if (c.VisSig.Length > 0 && c.VisSigs.TryGetValue(k, out var old) && old == csig && !colorDirty) continue;
@@ -585,9 +591,10 @@ internal static unsafe class ObjectCollision
         }
         catch { }
     }
-    static OwnedGameObject? MakeVis()
+    static OwnedGameObject? MakeVis(bool round = false)
     {
-        var type = 3; var raw = Unity.CallStatic(Unity.Class("UnityEngine.GameObject"), "CreatePrimitive", (nint)(&type));
+        var type = round ? 2 : 3;   // a cylinder for a rail, a cube for the others
+        var raw = Unity.CallStatic(Unity.Class("UnityEngine.GameObject"), "CreatePrimitive", (nint)(&type));
         if (raw == 0 || Unity.IsNull(raw)) return null;
         foreach (var k in Unity.GetComponentsInChildren(raw, Unity.Class("UnityEngine.Collider"), true)) { try { Unity.Destroy(k); } catch { } }
         var rend = Unity.GetComponent(raw, Unity.Class("UnityEngine.Renderer"));

@@ -1,2 +1,4 @@
 Hank Mod Pack 2.2
 - Custom objects, folder Rails: 3 new objects with textures: Concrete Pipe, Pvc Pipe, Steelbeam.
+- Pvc Pipe replaced by a new straight round tube (4 m long); Concrete Pipe and Steelbeam shine less.
+- Rail collision: shown as a round tube (not a box) in the edit window, and thick pipes get a thicker round rail (up to 30 cm radius, was 12).
