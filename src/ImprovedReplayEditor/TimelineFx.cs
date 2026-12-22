@@ -851,10 +851,13 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         else if (press.HasFlag(PadButton.Y)) { if (cur != null && k != null) ClearEffect(k, cur); else DeleteHere(); padLevel = 0; }
     }
 
+    FxKey? lastAutoKey; float lastAutoAt;
     FxKey SelOrCreate()
     {
         var k = Selected();
-        if (k != null) return k;
+        if (k != null) { if (ReferenceEquals(k, lastAutoKey)) lastAutoAt = Unity.Time; return k; }
+        // an option that keeps being changed while the replay plays (the playhead moves on at every change) must not leave a new keyframe every few frames: the keyframe made a moment ago takes the changes
+        if (lastAutoKey != null && keys.Contains(lastAutoKey) && Unity.Time - lastAutoAt < 1.5f) { lastAutoAt = Unity.Time; return lastAutoKey; }
         Log($"TLFX: creating an effect keyframe at frame {(int)curFrame} (have {keys.Count})");
         var first = keys.Count == 0;
         k = new FxKey { Frame = (int)curFrame };
@@ -863,6 +866,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         SyncKeyframes();
         dirty = true;
         Log($"TLFX: effect keyframe created at frame {k.Frame}");
+        lastAutoKey = k; lastAutoAt = Unity.Time;
         return k;
     }
 
@@ -3607,7 +3611,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             foreach (var m in RawFormMenu.Live())
             {
                 if (m.Ptr == 0 || m.Ptr == camMenu || Unity.IsNull(m.Ptr)) continue;
-                if (menuTitle.TryGetValue(m.Ptr, out var t) && (t.StartsWith("Keyframe", StringComparison.OrdinalIgnoreCase) || t == "Object Placer")) continue;
+                if (menuTitle.TryGetValue(m.Ptr, out var t) && (t.StartsWith("Keyframe", StringComparison.OrdinalIgnoreCase) || t.StartsWith("Editing", StringComparison.OrdinalIgnoreCase) || t == "Object Placer")) continue;
                 var labels = new List<string>();
                 foreach (var list in new[] { m.bemq, m.bemr, m.bemx })
                 {
@@ -3621,8 +3625,9 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                     }
                 }
                 if (labels.Count == 0 || labels.Any(l => l.StartsWith("Edit custom objects") || l.StartsWith("Custom objects"))) continue;
+                if (labels.Any(l => l.StartsWith("Face Downhill") || l.StartsWith("Follow Slope") || l.StartsWith("Start Blend") || l.StartsWith("Set Powder"))) continue;   // the game's "Editing curve insert" menu: it is not the environment menu (its Length / Direction / Width rows ended up in the Weather tab)
                 if (envSeenMenus.Add(m.Ptr)) Log($"TLFX: menu {m.Ptr:X} title '{(menuTitle.TryGetValue(m.Ptr, out var tt) ? tt : "?")}' rows: {string.Join(" | ", labels.Take(40))}");
-                var score = labels.Count(l => { var x = l.ToLowerInvariant(); return x.Contains("time of day") || x.Contains("light") || x.Contains("sun") || x.Contains("moon") || x.Contains("cloud") || x.Contains("fog") || x.Contains("weather") || x.Contains("rain") || x.Contains("snow") || x.Contains("star"); });
+                var score = labels.Count(l => { var x = l.ToLowerInvariant(); return x.Contains("time of day") || x.Contains("light") || x.Contains("sun") || x.Contains("moon") || x.Contains("cloud") || x.Contains("fog") || x.Contains("weather") || x.Contains("rain") || x.Contains("snow") || x == "stars"; });
                 if (score > bestScore) { bestScore = score; best = m.Ptr; }
             }
             return best;

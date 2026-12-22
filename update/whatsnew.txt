@@ -3,3 +3,6 @@ Hank Mod Pack 2.2
 - Pvc Pipe replaced by a new straight round tube (4 m long); Concrete Pipe and Steelbeam shine less.
 - Rail collision: shown as a round tube (not a box) in the edit window, and thick pipes get a thicker round rail (up to 30 cm radius, was 12).
 - Rail collision: making the box thicker than it is long no longer turns the rail by 90 degrees.
+- Replay effects: the Weather tab no longer picks up the options of the game "Editing curve insert" menu (Length, Direction, Width, Start Height...).
+- Replay effects: the lights options are back (the wrong game menu was read for the options).
+- Replay effects: an option that keeps changing while the replay plays no longer places a keyframe every few frames.
