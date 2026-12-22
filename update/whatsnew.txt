@@ -1,23 +1,2 @@
 Hank Mod Pack 2.2
-
-18 Dec
-- Winch: more detailed log to track down a crash when duplicating winches.
-
-12 Dec
-- Winch: the handle and strap no longer end up in the ceiling in closed places.
-- Replay: the effects window and pad focus stay out of the game export screen (controls no longer inverted).
-- Replay: effect keyframes show as selected (thick circle) more reliably.
-
-11 Dec
-- Custom objects: stretch each object along its own X / Y / Z axes (on top of Size), saved in layouts.
-
-10 Dec
-- Quick Actions: new command "Quick menu button on / off".
-- Replay effects: only the selected drone's settings are shown; drone lights can use a lamp model.
-- Replay: possible crash at the first keyframe of a clip made less likely (delayed trim and effect keyframe).
-
-9 Dec
-- Custom objects: layouts saved in a replay clip are found again (folder "Replay clips", layouts of other maps listed too).
-- Custom objects: the "Folder" row is above the object list; save errors are shown.
-- In-game update: download bar with size, Circle button logo to close the window.
-- Updates installed from the game or the update folder are counted (opt-in); download badges in the README.
+- Custom objects, folder Rails: 3 new objects with textures: Concrete Pipe, Pvc Pipe, Steelbeam.

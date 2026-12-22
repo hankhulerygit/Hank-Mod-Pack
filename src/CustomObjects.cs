@@ -184,7 +184,7 @@ internal static unsafe class CustomObjectsStore
         ["Worklight"] = "Light", ["Lantern"] = "Light", ["Glowstick"] = "Light", ["Portable Light"] = "Light", ["Flood Light"] = "Light",
         ["Park Bench"] = "Wood", ["Modern Bench"] = "Wood", ["Fancy bench"] = "Wood", ["Wooden Palette"] = "Wood",
         ["Telephone Booth"] = "Props", ["Dumpster"] = "Props", ["Boat"] = "Props", ["Dodge Challenger"] = "Props",
-        ["Flatrail"] = "Rails",
+        ["Flatrail"] = "Rails", ["Concrete Pipe"] = "Rails", ["Pvc Pipe"] = "Rails", ["Steelbeam"] = "Rails",
     };
     static string ObjDir(string name) => BuiltInFolder.TryGetValue(name, out var f) ? System.IO.Path.Combine(Dir, f, name) : System.IO.Path.Combine(Dir, name);
 
