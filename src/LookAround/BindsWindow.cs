@@ -417,7 +417,7 @@ public sealed unsafe partial class LookAroundMod
     {
         "menu_shortcuts" or "menu_set1" or "menu_set2" or "menu_set3" => 1,
         "menu_camera" or "menu_cam_pov" or "menu_cam_follow" or "menu_cam_drone" or "menu_cam_game" => 2,
-        "menu_hud" or "menu_hud_prev" or "menu_hud_next" or "menu_fun" or "menu_overlay" or "menu_mute" or "menu_padov" or "menu_themes" => 3,
+        "menu_hud" or "menu_lights" or "menu_hud_prev" or "menu_hud_next" or "menu_fun" or "menu_overlay" or "menu_mute" or "menu_padov" or "menu_themes" => 3,
         _ => 4,
     };
 

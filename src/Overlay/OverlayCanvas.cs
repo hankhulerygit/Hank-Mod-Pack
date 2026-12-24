@@ -30,7 +30,8 @@ internal static class OverlayCanvas
     }
 
     /// <summary>Un Canvas plein écran au-dessus du jeu (ScreenSpaceOverlay, 1920x1080 de référence), sans contenu.</summary>
-    public static OwnedGameObject BuildRoot(string name, int sortingOrder = 930)
+    /// <param name="worldCamera">when given, the canvas is drawn by that camera (ScreenSpaceCamera) instead of over the screen: it is then part of what that camera films (an exported video), and the game's own interface stays over it.</param>
+    public static OwnedGameObject BuildRoot(string name, int sortingOrder = 930, nint worldCamera = 0)
     {
         var root = OwnedGameObject.Create(name);
         try
@@ -39,6 +40,15 @@ internal static class OverlayCanvas
             live.Add((root.Target, canvas, name));
             if (hidden && !name.Contains("Toast")) { unsafe { var off = (byte)0; Unity.Call(canvas, "set_enabled", (nint)(&off)); } }
             UnityProperties.Set(canvas, "set_renderMode", 0); // ScreenSpaceOverlay
+            if (worldCamera != 0 && !Unity.IsNull(worldCamera))
+            {
+                try
+                {
+                    var near = Jibbers.Sdk.Interop.Il2Cpp.Unbox<float>(Unity.Call(worldCamera, "get_nearClipPlane"));
+                    UnityProperties.Set(canvas, "set_renderMode", 1); UnityProperties.Set(canvas, "set_worldCamera", worldCamera); UnityProperties.Set(canvas, "set_planeDistance", near + 0.05f);
+                }
+                catch { UnityProperties.Set(canvas, "set_renderMode", 0); }
+            }
             UnityProperties.Set(canvas, "set_sortingOrder", sortingOrder); // au-dessus des overlays du SDK (920)
             var scaler = root.AddComponent("UnityEngine.UI.CanvasScaler");
             UnityProperties.Set(scaler, "set_uiScaleMode", 1); // ScaleWithScreenSize

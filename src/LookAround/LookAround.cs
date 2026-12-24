@@ -133,7 +133,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
 
     public override void OnLoad()
     {
-        instance = this;
+        instance = this; Dbg.Start(Log);
         ImportPackSettings();
         EnterReplay.Subscribe(_ => {  MainThread.Run(() => Stop("replay")); });
         ExitReplay.Subscribe(_ => {  });
@@ -189,6 +189,12 @@ public sealed unsafe partial class LookAroundMod : PackPart
 
     void Before(nint self)
     {
+        Dbg.Start(Log); Dbg.T("Before");
+        try { Before0(self); } finally { Dbg.End(); }
+    }
+
+    void Before0(nint self)
+    {
         lastSelf = self;
         var now = Stopwatch.GetTimestamp();
         var dt = lastTick == 0 ? 0.016f : Math.Clamp((now - lastTick) / (float)Stopwatch.Frequency, 0.001f, 0.1f);
@@ -217,13 +223,17 @@ public sealed unsafe partial class LookAroundMod : PackPart
             return;
         }
 
+        Dbg.T("ReadPads");
         var pad = ReadPads();
         var down = (pad.Buttons & PadButton.DpadDown) != 0;
+        Dbg.T("TrackSpawnView");
         TrackSpawnView(pad.Buttons, down);
         var ms = (now - pressStart) * 1000f / Stopwatch.Frequency;
 
+        Dbg.T("TrackRider");
         try { TrackRider(self, dt); } catch (Exception e) { Once("rider", e); }
 
+        Dbg.T("phase " + phase);
         switch (phase)
         {
             case Phase.Idle:
@@ -240,8 +250,11 @@ public sealed unsafe partial class LookAroundMod : PackPart
                 break;
         }
 
+        Dbg.T("delayed mute"); DoDueMute();
+        Dbg.T("MenuTick");
         try { MenuTick(self, pad, now); } catch (Exception e) { Once("menu", e); }
 
+        Dbg.T("on foot / rear view");
         var foot = OnFootActive && phase == Phase.Idle && !down && !editorOpen && !modsOpen && !bindsOpen && !setsOpen && !themeOpen && !custOpen;
         footActiveNow = foot;
         if (foot) { try { if (!(RearView && RearHeld(pad)) && rear < 0.001f) OnFootOrbit(self, pad, dt); } catch (Exception e) { Once("onfoot", e); } }
@@ -458,9 +471,20 @@ public sealed unsafe partial class LookAroundMod : PackPart
         catch (Exception e) { Once("cams", e); }
     }
 
+    bool orbitLogged; int muteDue; bool muteKeepRear;
+    void DoDueMute()
+    {
+        if (muteDue <= 0) return;
+        if (phase != Phase.Looking) { muteDue = 0; return; }
+        if (--muteDue > 0) return;
+        Dbg.T("mute.Mute");
+        if (!muteKeepRear) Log("Free Look: switching the controls off...");
+        var n = muteKeepRear ? 0 : mute.Mute();
+        Log(mute.LastError is { } err ? "Free Look: could not switch the controls off: " + err : $"Free Look: player controls off ({n} maps)");
+    }
     void StartLooking(nint self)
     {
-        phase = Phase.Looking;
+        orbitLogged = false; phase = Phase.Looking;
         OpenMenu();
         var fc = new Jibbers.Interop.Game.FollowCam(self);
         try
@@ -473,9 +497,8 @@ public sealed unsafe partial class LookAroundMod : PackPart
 
         if (MutePlayer)
         {
-            var n = rearMuted ? 0 : mute.Mute();
-            rearMuted = false;
-            Log(mute.LastError is { } err ? "Free Look: could not switch the controls off: " + err : $"Free Look: player controls off ({n} maps)");
+            // one frame later (MainThread.Run waits for the main thread: from inside the game's own update it never returns, the game froze for a minute)
+            muteKeepRear = rearMuted; rearMuted = false; muteDue = 2;
         }
     }
 
@@ -485,6 +508,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
 
     void Orbit(nint self, Pads pad, float dt)
     {
+        if (!orbitLogged) { orbitLogged = true; Log("Free Look: first orbit frame"); }   // crash trail
         var fc = new Jibbers.Interop.Game.FollowCam(self);
         // The game keeps easing the camera back behind the rider; our own angles are written again every frame, before it moves the camera.
         if (rear < 0.001f && rearTarget == 0)   // R3 only looks behind the rider: the stick is ignored while it is held
@@ -512,8 +536,10 @@ public sealed unsafe partial class LookAroundMod : PackPart
         if (phase == Phase.Looking)
         {
             Log($"Free Look: free look ended ({why})");
+            Dbg.T("mute.Restore (Stop)");
             try { mute.Restore(); } catch { }
         }
+        Dbg.T("Stop: end");
         if (rearMuted) { try { mute.Restore(); } catch { } rearMuted = false; }
         phase = Phase.Idle;
         rear = 0; rearHeld = false; armed = false;
@@ -627,5 +653,64 @@ public sealed unsafe partial class LookAroundMod : PackPart
         if (m00 > m11 && m00 > m22) { var s = MathF.Sqrt(1 + m00 - m11 - m22) * 2; return new(0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s); }
         if (m11 > m22) { var s = MathF.Sqrt(1 + m11 - m00 - m22) * 2; return new((m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s); }
         { var s = MathF.Sqrt(1 + m22 - m00 - m11) * 2; return new((m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s); }
+    }
+}
+
+
+/// <summary>
+/// Crash trail: the step the game's update is in. It is written into a memory-mapped file (kept by the system when the game dies), so the next start logs where the last
+/// session ended. A watchdog thread also logs the step when the game thread stays in it for seconds (a freeze).
+/// </summary>
+static class Dbg
+{
+    static volatile string? step; static long stamp, reported; static Thread? thread; static Action<string>? log;
+    static System.IO.MemoryMappedFiles.MemoryMappedViewAccessor? view; static readonly byte[] buf = new byte[200];
+    public static void T(string s)
+    {
+        step = s; stamp = Stopwatch.GetTimestamp();
+        try
+        {
+            if (view is null) return;
+            var n = System.Text.Encoding.UTF8.GetBytes(s, 0, Math.Min(s.Length, 90), buf, 0);
+            view.WriteArray(8, buf, 0, n); view.Write(0, n);
+        }
+        catch { }
+    }
+    public static void End() => step = null;
+    public static void Start(Action<string> l)
+    {
+        if (thread is not null) return;
+        log = l;
+        try
+        {
+            var path = System.IO.Path.Combine(Path.GetTempPath(), "hank_mod_trail.bin");
+            var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            if (fs.Length >= 8)
+            {
+                var old = new byte[Math.Min(fs.Length, 208)]; fs.Read(old, 0, old.Length);
+                var n = BitConverter.ToInt32(old, 0);
+                if (n > 0 && n <= 190) l($"crash trail: the last session ended in the step '{System.Text.Encoding.UTF8.GetString(old, 8, n)}' (written by the previous run of the game; if it closed normally, ignore it)");
+            }
+            fs.SetLength(0); fs.SetLength(256);
+            view = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(fs, null, 256, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, false).CreateViewAccessor();
+        }
+        catch (Exception e) { l("crash trail: " + e.Message); }
+        thread = new Thread(() =>
+        {
+            while (true)
+            {
+                Thread.Sleep(500);
+                try
+                {
+                    var s = step; var st = stamp;
+                    if (s is null) continue;
+                    var secs = (Stopwatch.GetTimestamp() - st) / (double)Stopwatch.Frequency;
+                    if (secs >= 2 && (reported != st || secs >= 10 && secs - 10 * Math.Floor(secs / 10) < 0.6))
+                    { reported = st; log?.Invoke($"watchdog: the game thread has been in the step '{s}' for {secs:0} s"); }
+                }
+                catch { }
+            }
+        }) { IsBackground = true, Name = "hank-watchdog" };
+        thread.Start();
     }
 }

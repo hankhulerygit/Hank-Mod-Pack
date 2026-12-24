@@ -19,6 +19,32 @@ static unsafe class GameConsole
     static Il2CppField commandsField, completionField, commandListField, bindsField, keysField;
     public static string Problem { get; private set; } = "";
 
+    // Whether the console is open: its text field has the focus (read at most every 0.2 s; false when anything can not be read).
+    static float openAt = -9f; static bool openVal; static Il2CppField inputFld; static nint inputConsole;
+    public static bool IsOpen
+    {
+        get
+        {
+            var t = Unity.Time; if (t - openAt < 0.2f && t >= openAt) return openVal;
+            openAt = t; openVal = false;
+            try
+            {
+                var c = Jibbers.Interop.Game.Console.Live().Select(x => x.Ptr).FirstOrDefault();
+                if (c == 0 || Unity.IsNull(c)) return false;
+                if (inputFld.IsNull || inputConsole != c)
+                {
+                    inputFld = default; inputConsole = c;
+                    foreach (var f in Il2Cpp.ClassOf(c).Fields) if (!f.IsStatic && f.TypeName == "TMPro.TMP_InputField") { inputFld = f; break; }
+                }
+                if (inputFld.IsNull) return false;
+                var input = inputFld.GetObject(c);
+                openVal = input != 0 && !Unity.IsNull(input) && Unity.Call<bool>(input, "get_isFocused");
+            }
+            catch { openVal = false; }
+            return openVal;
+        }
+    }
+
     static Il2CppMethod Resolve(Il2CppClass k, string name, int argc)
     {
         var key = (k.Ptr, name, argc);

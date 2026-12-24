@@ -53,6 +53,7 @@ public sealed unsafe partial class LookAroundMod
     /// <summary>Every frame while an object is in hand: the placer's controls, and a small help window.</summary>
     void CustomHandTick(Pads pad)
     {
+        Dbg.T("CustomHandTick");
         PtrOff();
         var carrying = global::HankModPack.CustomObjectsStore.Active;
         if (!carrying) { global::HankModPack.CustomObjectsStore.BannerHide(); if (custHand) { custHand = false; overlay.Hide(); overlay.RightSide = false; } if (custHandMuted) { try { mute.Restore(); } catch { } custHandMuted = false; } return; }
@@ -250,6 +251,7 @@ public sealed unsafe partial class LookAroundMod
             new("Light", o.HasLight ? "ATTACHED" : "NONE", (d, m) => { if (d > 0 && !o.HasLight) o.HasLight = true; else if (d < 0) o.HasLight = false; S(o); }, () => { o.HasLight = !o.HasLight; S(o); }),
         };
         if (o.W != null) { o.HasLight = false; r.RemoveAt(2); }   // the winch has no light options
+        if (o.Name == global::HankModPack.CustomObjectsStore.CamName) r.Insert(3, new("Camera follows the rider", o.CamTrack ? "ON" : "OFF", (d, m) => { o.CamTrack = d > 0; }, () => { o.CamTrack = !o.CamTrack; }));
         r.Insert(0, new("Edit/move this object", "", null, () => { Store.MoveSel(o); custEdit = false; overlay.Hide(); overlay.RightSide = false; Log("custom objects: moving " + o.Label); }));
         r.Insert(1, new("Duplicate this object (place the copy)", "", null, () => { var cp = Store.Duplicate(o); Store.MoveSel(cp, true); custEdit = false; overlay.Hide(); overlay.RightSide = false; Log("custom objects: duplicating " + o.Label); }));
         r.Insert(2, new("Copy these settings", cpSrc.Length > 0 ? "copied: " + cpSrc : "", null, () => { cpSrc = o.Name; cpSize = o.Scale; cpHidden = o.Hidden; cpLight = (o.HasLight, o.LightOn, o.LightType, o.I, o.R, o.B, o.S, o.Cr, o.Cg, o.Cb, o.Shadows, o.Lx, o.Ly, o.Lz, o.LPitch, o.Lens); cpBlink = (o.Bk, o.Bd); cpYaw = o.LYaw; }));
@@ -311,6 +313,10 @@ public sealed unsafe partial class LookAroundMod
         {
             void Sl(string name, Func<float> g, Action<float> st, float step, float min, float max, string fmt = "0.00") => r.Add(new(name, g().ToString(fmt), (d, m) => { st(Math.Clamp(g() + d * step * m, min, max)); S(o); }, null));
             r.Add(new("Light on", o.LightOn ? "ON" : "OFF", (d, m) => { o.LightOn = d > 0; S(o); }, () => { o.LightOn = !o.LightOn; S(o); }));
+            string[] shapes = { "NONE (invisible)", "BALL", "PANEL (square sign)" };
+            r.Add(new("Light body", shapes[Math.Clamp(o.Shape, 0, 2)], (d, m) => { o.Shape = ((o.Shape + d) % 3 + 3) % 3; S(o); }, () => { o.Shape = (o.Shape + 1) % 3; S(o); }));
+            if (o.Shape == 1) Sl("Ball size (m)", () => o.ShW, v => o.ShW = v, 0.05f, 0.05f, 20f);
+            if (o.Shape == 2) { Sl("Panel width (m)", () => o.ShW, v => o.ShW = v, 0.1f, 0.05f, 40f); Sl("Panel height (m)", () => o.ShH, v => o.ShH = v, 0.1f, 0.05f, 40f); }
             r.Add(new("Light preset", global::TimelineFx.TimelineFxMod.LampPresets[Math.Clamp(custPreset, 0, global::TimelineFx.TimelineFxMod.LampPresets.Length - 1)].Name,
                 (d, m) => { var n = global::TimelineFx.TimelineFxMod.LampPresets.Length; custPreset = ((custPreset + d) % n + n) % n; global::HankModPack.CustomObjectsStore.ApplyPreset(o, custPreset); },
                 () => global::HankModPack.CustomObjectsStore.ApplyPreset(o, custPreset)));
@@ -328,6 +334,7 @@ public sealed unsafe partial class LookAroundMod
             Sl("Light height on the object", () => o.Ly, v => o.Ly = v, 0.1f, -50f, 100f); Sl("Light forward", () => o.Lz, v => o.Lz = v, 0.1f, -50f, 50f);
             Sl("Light sideways", () => o.Lx, v => o.Lx = v, 0.1f, -50f, 50f); Sl("Light tilt (deg)", () => o.LPitch, v => o.LPitch = v, 2f, -180f, 180f, "0"); Sl("Light turn (deg)", () => o.LYaw, v => o.LYaw = v, 2f, -180f, 180f, "0");
         }
+        if (o.W == null) r.Add(new("Add another light on this object", "", null, () => { if (global::HankModPack.CustomObjectsStore.AddLightTo(o) is { } nl) { Log("custom objects: another light added on " + o.Label); } }));
         r.Add(new("Delete this object", "", null, () => { global::HankModPack.CustomObjectsStore.Remove(o); CloseCustomEdit(); }));
         return r;
     }
@@ -436,7 +443,8 @@ public sealed unsafe partial class LookAroundMod
         for (var i = 0; i < saved.Count; i++) rows.Add(new(PadBtn.A, saved[i].Name, "", false, layRow == i + 2, HasIcon: false, Value: saved[i].Count + " obj"));
         if (saved.Count == 0) rows.Add(new(PadBtn.A, "No saved layout for this map yet", "", false, false, HasIcon: false, Small: true));
         if (layMsg.Length > 0) rows.Add(new(PadBtn.A, layMsg, "", false, true, HasIcon: false, Small: true));
-        rows.Add(new(PadBtn.A, layRow >= 2 ? "Cross: load   Square: overwrite   Triangle: delete" : "Cross: choose", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.DpadUp, "row"), (PadBtn.B, "back") }));
+        rows.Add(new(PadBtn.A, layRow >= 2 ? "Cross: load   Square: overwrite   Triangle: delete" : "Cross: choose", "", false, false, HasIcon: false, Small: true));   // (a row with a Legend shows no text: the hint has its own row)
+        rows.Add(new(PadBtn.A, "", "", false, false, HasIcon: false, Small: true, Legend: new[] { (PadBtn.DpadUp, "row"), (PadBtn.Y, "delete"), (PadBtn.B, "back") }));
         overlay.Show("LAYOUTS: " + layMap, rows, CurrentStyle(), MenuScale * 0.8f, MenuOpacity, HudThemes.WithWindow(HankHudMod.Instance?.CurrentLook));
     }
 }

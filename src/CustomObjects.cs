@@ -19,6 +19,9 @@ internal sealed unsafe class CustomInstance
     /// <summary>Collision: 0 none, 1 object, 2 rail, 3 box. Every type is made of boxes (centre and size in the model's units, before the object's size): found from the shape for an object, one around the model for a rail or a box, then edited freely.</summary>
     public int ColType; public bool ColShow; public int ColSel; public List<float[]> ColBoxes = new();   // each box: centre x, y, z then size x, y, z
     public OwnedGameObject? Root, LightGo; public nint LightComp;
+    /// <summary>The light made visible: 0 nothing, 1 ball, 2 flat panel (a light sign). Size: ShW (ball diameter / panel width) and ShH (panel height), in metres before the object's size.</summary>
+    public OwnedGameObject? Head; public nint HeadTr; public float HeadYaw, HeadPitch; public bool CamTrack = true;   // the camera on its tripod: the head turns (in the object's own frame)
+    public int Shape; public float ShW = 0.5f, ShH = 0.5f; public OwnedGameObject? ShapeGo; public nint ShapeTr, ShapeRend; public int ShapeBuilt = -1, ShapeCol = -1;
     public bool HasLight, LightOn = true; public int LightType; public float I = 4, R = 60, B = 100, S = 0.2f, Cr = 1, Cg = 0.95f, Cb = 0.8f; public int Shadows = 2;
     public float Lx, Ly, Lz, LPitch, LYaw, TopY = 0.5f;
     public bool Visible = true, Hidden, UseRot, Placed2; public Quaternion Rot = new(0, 0, 0, 1); public nint Target; public int Lens, LensApplied = -1; public float Bk, Bd = 50f; public WinchState? W;
@@ -37,6 +40,8 @@ internal static unsafe class CustomObjectsStore
     internal const string LightOnly = "+ Light source (no model)";
     internal static string Dir => System.IO.Path.Combine(PackFiles.Dir, "Custom Objects");
     internal static readonly List<CustomInstance> Placed = new();
+    /// <summary>Quick menu: every light of the placed custom objects is switched off (the objects keep their own on / off setting).</summary>
+    internal static bool LightsOff;
     static int nextId;
     static bool inited;
     static Action<string>? log;
@@ -184,7 +189,7 @@ internal static unsafe class CustomObjectsStore
         ["Worklight"] = "Light", ["Lantern"] = "Light", ["Glowstick"] = "Light", ["Portable Light"] = "Light", ["Flood Light"] = "Light",
         ["Park Bench"] = "Wood", ["Modern Bench"] = "Wood", ["Fancy bench"] = "Wood", ["Wooden Palette"] = "Wood",
         ["Telephone Booth"] = "Props", ["Dumpster"] = "Props", ["Boat"] = "Props", ["Dodge Challenger"] = "Props",
-        ["Flatrail"] = "Rails", ["Concrete Pipe"] = "Rails", ["Pvc Pipe"] = "Rails", ["Steelbeam"] = "Rails",
+        ["Camera Tripod"] = "Tools", ["Flatrail"] = "Rails", ["Concrete Pipe"] = "Rails", ["Pvc Pipe"] = "Rails", ["Steelbeam"] = "Rails",
     };
     static string ObjDir(string name) => BuiltInFolder.TryGetValue(name, out var f) ? System.IO.Path.Combine(Dir, f, name) : System.IO.Path.Combine(Dir, name);
 
@@ -318,10 +323,12 @@ internal static unsafe class CustomObjectsStore
     /// <summary>The "Winch" folder: the built-in winch, and every model put in a folder of that name (the tow rope is then placed on that model).</summary>
     internal const string WinchFolder = "Winch";
     internal const string DroneName = "Drone";
+    /// <summary>The camera on a tripod (Tools folder): the tripod is the object, the head (the camera) is a second model that turns.</summary>
+    internal const string CamName = "Camera Tripod", CamHeadName = "Camera Tripod Head";
     internal static List<string> Objects(string cat)
     {
         Prefetch(); Index();
-        if (cat == ToolsFolder) return new() { DroneName };
+        if (cat == ToolsFolder) return new List<string> { DroneName }.Concat(catOf.Where(kv => string.Equals(kv.Value, ToolsFolder, StringComparison.OrdinalIgnoreCase) && kv.Key != CamHeadName).Select(kv => kv.Key).OrderBy(x => x, StringComparer.OrdinalIgnoreCase)).ToList();
         if (string.Equals(cat, WinchFolder, StringComparison.OrdinalIgnoreCase))
             return catOf.Where(kv => string.Equals(kv.Value, cat, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Prepend(Winch.Name).ToList();
         return catOf.Where(kv => string.Equals(kv.Value, cat, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
@@ -1041,6 +1048,7 @@ internal static unsafe class CustomObjectsStore
         var spot = new Vector3(cp.X + flat.X * 4f, cp.Y, cp.Z + flat.Z * 4f);
         var g = RayHit(cp, fw, 300f) ?? Ground(new Vector3(spot.X, spot.Y + 30f, spot.Z)); if (g is { } gp) spot = gp; 
         var inst = new CustomInstance { Id = ++nextId, Category = cat, Name = name, Pos = spot, Yaw = (float)Math.Atan2(-flat.X, -flat.Z) * 180f / (float)Math.PI + 180f };
+        if (name == CamName) { inst.Ly = 0f; inst.Lz = 0.25f; inst.LPitch = 0f; }   // its light (added in the object window) sits at the lens, looking where the camera looks
         if (light) { inst.HasLight = true; inst.Ly = 0f; inst.LPitch = 90f; inst.Pos = new Vector3(spot.X, spot.Y + 2.5f, spot.Z); }
         else if (drone) { inst.Pos = new Vector3(spot.X, spot.Y + 1.5f, spot.Z); }   // the drone hovers a little above the ground
         else if (winch) { inst.W = new WinchState(); inst.Scale = 0.5f; }   // the winch comes in at half size
@@ -1066,6 +1074,99 @@ internal static unsafe class CustomObjectsStore
         var mf = inst.Root.AddComponent("UnityEngine.MeshFilter"); Unity.Call(mf, "set_sharedMesh", l.Mesh);
         var rend = inst.Root.AddComponent("UnityEngine.MeshRenderer");
         ApplyMaterial(inst, l, rend);
+        if (inst.Name == CamName) BuildHead(inst, l);
+    }
+
+    static readonly Vector3 CamPivot = new(-0.019f, 1.50f, 0.20f);   // where the camera turns on the tripod (the head model is made around this point)
+    static void BuildHead(CustomInstance inst, Loaded l)
+    {
+        try
+        {
+            var hl = Load("", CamHeadName); if (hl == null) { Log("camera: the head model was not found"); return; }
+            inst.Head = OwnedGameObject.Create("Hank.CamHead " + inst.Id); inst.HeadTr = inst.Head.Transform;
+            var mf = inst.Head.AddComponent("UnityEngine.MeshFilter"); Unity.Call(mf, "set_sharedMesh", hl.Mesh);
+            var rend = inst.Head.AddComponent("UnityEngine.MeshRenderer"); ApplyMaterial(inst, l, rend);
+            var no = (byte)0; Unity.Call(inst.HeadTr, "SetParent", inst.Root!.Transform, (nint)(&no));
+            var lp = CamPivot; var id = new Quaternion(0, 0, 0, 1); var one = new Vector3(1, 1, 1);
+            Unity.Call(inst.HeadTr, "set_localPosition", (nint)(&lp)); Unity.Call(inst.HeadTr, "set_localRotation", (nint)(&id)); Unity.Call(inst.HeadTr, "set_localScale", (nint)(&one));
+        }
+        catch (Exception e) { Log("camera head: " + e.Message); }
+    }
+
+    /// <summary>The light of a camera object: placed on the camera head (it turns with it); the Light height / forward / sideways rows are in the head\'s own frame.</summary>
+    static bool CamLightPose(CustomInstance i, out Vector3 lp, out Quaternion lr)
+    {
+        lp = default; lr = new Quaternion(0, 0, 0, 1);
+        if (i.Name != CamName || i.HeadTr == 0 || Unity.IsNull(i.HeadTr)) return false;
+        var hq = Unity.Call<Quaternion>(i.HeadTr, "get_rotation"); var hp = Unity.Position(i.HeadTr);
+        var o = Rotate(hq, new Vector3(i.Lx * i.Scale, i.Ly * i.Scale, i.Lz * i.Scale));
+        lp = new Vector3(hp.X + o.X, hp.Y + o.Y, hp.Z + o.Z); lr = Mul(hq, Mul(Euler(0, i.LYaw, 0), Euler(i.LPitch, 0, 0)));
+        return true;
+    }
+    static long camTk;
+    /// <summary>Every frame: the camera head turns towards the rider (when it follows him) or with the stick / arrow keys while the replay is filmed from it.</summary>
+    static float camPanAt = -99f, aimT = -1f;
+    /// <summary>Turns the head of a camera towards the rider, smoothly (dt in seconds; 0 = at once).</summary>
+    static void AimHead(CustomInstance i, Quaternion rot, float dt, bool manual)
+    {
+        if (manual || !i.CamTrack || (PhotoCam.Viewing && Unity.Time - camPanAt <= 1.2f) || !Winch.HipsPos(out var rp)) return;
+        var hp = Unity.Position(i.HeadTr);
+        var dl = Rotate(new Quaternion(-rot.X, -rot.Y, -rot.Z, rot.W), new Vector3(rp.X - hp.X, rp.Y + 0.4f - hp.Y, rp.Z - hp.Z));
+        var h = (float)Math.Sqrt(dl.X * dl.X + dl.Z * dl.Z);
+        if (h <= 0.01f && Math.Abs(dl.Y) <= 0.01f) return;
+        var ty = (float)(Math.Atan2(dl.X, dl.Z) * 180 / Math.PI); var tp = -(float)(Math.Atan2(dl.Y, h) * 180 / Math.PI);
+        var k = dt <= 0f ? 1f : 1f - (float)Math.Exp(-PhotoCam.TrackSpeed * dt);
+        var dy = ((ty - i.HeadYaw) % 360f + 540f) % 360f - 180f;
+        i.HeadYaw += dy * k; i.HeadPitch += (Math.Clamp(tp, -70f, 70f) - i.HeadPitch) * k;
+    }
+    /// <summary>Called by the replay camera right before it films from the camera: the head follows the rider with the game's own time (an exported video renders at its own pace, the real clock would make the movement jerky).</summary>
+    internal static void PhotoAimNow()
+    {
+        if (PhotoCam.Current is not { } i || i.HeadTr == 0 || Unity.IsNull(i.HeadTr)) return;
+        var t = Unity.Time; var dt = aimT < 0 ? 0f : Math.Clamp(t - aimT, 0f, 0.1f); aimT = t;
+        var rot = i.UseRot ? i.Rot : Mul(Euler(0, i.Yaw, 0), Euler(i.Pitch, 0, i.Roll));
+        AimHead(i, rot, dt, false);
+        var q = Euler(i.HeadPitch, i.HeadYaw, 0); Unity.Call(i.HeadTr, "set_localRotation", (nint)(&q));
+    }
+    static void CamTick()
+    {
+        var nowT = System.Diagnostics.Stopwatch.GetTimestamp(); var dt = camTk == 0 ? 0.016f : Math.Clamp((nowT - camTk) / (float)System.Diagnostics.Stopwatch.Frequency, 0.001f, 0.1f); camTk = nowT;
+        PhotoCam.Tick(dt);
+        foreach (var i in Placed)
+        {
+            if (i.Name != CamName || i.HeadTr == 0 || Unity.IsNull(i.HeadTr)) continue;
+            var rot = i.UseRot ? i.Rot : Mul(Euler(0, i.Yaw, 0), Euler(i.Pitch, 0, i.Roll));
+            var manual = false;
+            if (PhotoCam.Viewing && ReferenceEquals(i, PhotoCam.Current))
+            {
+                float rx = 0, ry = 0;
+                for (var slot = 0; slot < 4; slot++) { var pd = Gamepad.Read(slot); if (!pd.Connected) continue; var d = pd.WithDeadzone(0.2f); rx += d.RightX; ry += d.RightY; }
+                if (Input.GameFocused) { if (Input.IsDown(Key.Left)) rx -= 1; if (Input.IsDown(Key.Right)) rx += 1; if (Input.IsDown(Key.Up)) ry += 1; if (Input.IsDown(Key.Down)) ry -= 1; }
+                rx = Math.Clamp(rx, -1, 1); ry = Math.Clamp(ry, -1, 1);
+                if (Math.Abs(rx) > 0.05f || Math.Abs(ry) > 0.05f)
+                {
+                    manual = true; camPanAt = Unity.Time;   // the stick turns the camera; with "follows the rider" on, the following resumes a moment after
+                    i.HeadYaw += rx * PhotoCam.PanSpeed * dt; i.HeadPitch = Math.Clamp(i.HeadPitch - ry * PhotoCam.PanSpeed * 0.7f * dt, -70f, 70f);
+                }
+            }
+            var filmed = PhotoCam.Viewing && ReferenceEquals(i, PhotoCam.Current);
+            if (!filmed) AimHead(i, rot, dt, manual);   // the camera that is filmed from is aimed by PhotoAimNow, just before the picture is taken
+            var q = Euler(i.HeadPitch, i.HeadYaw, 0); Unity.Call(i.HeadTr, "set_localRotation", (nint)(&q));
+            if (i.HasLight && i.LightGo != null && !Unity.IsNull(i.LightGo.Target) && CamLightPose(i, out var lp2, out var lr2))
+            {
+                Unity.Call(i.LightGo.Transform, "set_position", (nint)(&lp2)); Unity.Call(i.LightGo.Transform, "set_rotation", (nint)(&lr2));
+                if (i.ShapeGo != null && !Unity.IsNull(i.ShapeGo.Target)) { Unity.Call(i.ShapeGo.Transform, "set_position", (nint)(&lp2)); Unity.Call(i.ShapeGo.Transform, "set_rotation", (nint)(&lr2)); }
+            }
+        }
+    }
+
+    /// <summary>Where the replay is filmed from: the lens of the selected camera, looking where its head looks.</summary>
+    internal static bool PhotoPose(out Vector3 pos, out Quaternion rot)
+    {
+        pos = default; rot = new Quaternion(0, 0, 0, 1);
+        if (PhotoCam.Current is not { } c || c.HeadTr == 0 || Unity.IsNull(c.HeadTr)) return false;
+        var q = Unity.Call<Quaternion>(c.HeadTr, "get_rotation"); var p = Unity.Position(c.HeadTr);
+        pos = new Vector3(p.X, p.Y, p.Z); var f = Rotate(q, new Vector3(0, 0, 0.18f * c.Scale)); pos = new Vector3(p.X + f.X, p.Y + f.Y, p.Z + f.Z); rot = q; return true;
     }
 
     /// <summary>The material of an instance: the model's own (lit with its maps, or flat), with the colour texture hue-shifted when the object asks for it.</summary>
@@ -1178,17 +1279,19 @@ internal static unsafe class CustomObjectsStore
             Unity.Call(i.Root!.Transform, "set_position", (nint)(&pos)); Unity.Call(i.Root.Transform, "set_rotation", (nint)(&rot)); Unity.Call(i.Root.Transform, "set_localScale", (nint)(&sc));
             if (i.DroneId != 0) { try { global::TimelineFx.TimelineFxMod.DroneObjPlace(i.DroneId, pos, rot); } catch { } }
             var vis = (byte)(i.Visible && !i.Hidden ? 1 : 0); Unity.Call(i.Root.Target, "SetActive", (nint)(&vis));
-            if (!i.HasLight) { if (i.LightGo != null) { try { i.LightGo.Dispose(); } catch { } i.LightGo = null; i.LightComp = 0; } return; }
+            if (!i.HasLight) { if (i.LightGo != null) { try { i.LightGo.Dispose(); } catch { } i.LightGo = null; i.LightComp = 0; } DropShape(i); return; }
             if (i.LightGo == null || Unity.IsNull(i.LightGo.Target)) { i.LightGo = OwnedGameObject.Create("Hank.CustomLight " + i.Id); i.LightComp = i.LightGo.AddComponent("UnityEngine.Light"); i.LensApplied = -1; }
             var lp = pos + Rotate(rot, new Vector3(i.Lx * i.Scale * i.Sx, i.Ly * i.Scale * i.Sy, i.Lz * i.Scale * i.Sz)); var lr = Mul(rot, Mul(Euler(0, i.LYaw, 0), Euler(i.LPitch, 0, 0)));
+            if (CamLightPose(i, out var clp, out var clr)) { lp = clp; lr = clr; }   // the camera's light sits on the camera head and turns with it
             Unity.Call(i.LightGo.Transform, "set_position", (nint)(&lp)); Unity.Call(i.LightGo.Transform, "set_rotation", (nint)(&lr));
             var unityI = i.I * Math.Max(0.05f, (i.R / 80f) * (i.R / 80f)); var inner = i.B * (1f - Math.Clamp(i.S, 0f, 1f));
-            var c = new Color(i.Cr, i.Cg, i.Cb, 1f); var ty = i.LightType; var shd = i.Shadows; var en = (byte)(i.LightOn && (i.Bk <= 0.01f || (blinkClock * i.Bk) % 1f < Math.Clamp(i.Bd, 1f, 99f) / 100f) ? 1 : 0); var rng = i.R; var ang = i.B; var str = 1f;
+            var c = new Color(i.Cr, i.Cg, i.Cb, 1f); var ty = i.LightType; var shd = i.Shadows; var en = (byte)(i.LightOn && (!LightsOff || i.Name == CamName) && (i.Bk <= 0.01f || (blinkClock * i.Bk) % 1f < Math.Clamp(i.Bd, 1f, 99f) / 100f) ? 1 : 0); var rng = i.R; var ang = i.B; var str = 1f;
             Unity.Call(i.LightComp, "set_type", (nint)(&ty)); Unity.Call(i.LightComp, "set_color", (nint)(&c)); Unity.Call(i.LightComp, "set_intensity", (nint)(&unityI));
             Unity.Call(i.LightComp, "set_range", (nint)(&rng)); Unity.Call(i.LightComp, "set_spotAngle", (nint)(&ang));
             try { Unity.Call(i.LightComp, "set_innerSpotAngle", (nint)(&inner)); } catch { }
             Unity.Call(i.LightComp, "set_shadows", (nint)(&shd)); try { Unity.Call(i.LightComp, "set_shadowStrength", (nint)(&str)); } catch { }
             Unity.Call(i.LightComp, "set_enabled", (nint)(&en));
+            ShapeTick(i, lp, lr, en != 0);
             var lens = i.LightType == 0 ? i.Lens : 0;
             if (lens != i.LensApplied) { var err = global::TimelineFx.TimelineFxMod.CookieSet(i.LightComp, lens); i.LensApplied = lens; if (err != null) Log("lens: " + err); else { var mt = global::TimelineFx.TimelineFxMod.CookieModeText; Log($"lens {lens} sent to the light (light type {i.LightType}, internal call mode {mt})"); } }
         }
@@ -1205,22 +1308,61 @@ internal static unsafe class CustomObjectsStore
     {
         var l = s.Name == LightOnly || s.Name == Winch.Name || s.Name == DroneName ? null : Load(s.Category, s.Name);
         var n = new CustomInstance { Id = ++nextId, Category = s.Category, Name = s.Name, Pos = s.Pos, Hidden = s.Hidden, Bk = s.Bk, Bd = s.Bd, Yaw = s.Yaw, Pitch = s.Pitch, Roll = s.Roll, Scale = s.Scale, Sx = s.Sx, Sy = s.Sy, Sz = s.Sz, UseRot = s.UseRot, Rot = s.Rot,
+            CamTrack = s.CamTrack, Shape = s.Shape, ShW = s.ShW, ShH = s.ShH,
             HasLight = s.HasLight, LightOn = s.LightOn, LightType = s.LightType, I = s.I, R = s.R, B = s.B, S = s.S, Cr = s.Cr, Cg = s.Cg, Cb = s.Cb, Shadows = s.Shadows, Lx = s.Lx, Ly = s.Ly, Lz = s.Lz, LPitch = s.LPitch, LYaw = s.LYaw, TopY = s.TopY, Lens = s.Lens, Hue = s.Hue, RopeAt = s.RopeAt, ColType = s.ColType, ColBoxes = s.ColBoxes.Select(b => (float[])b.Clone()).ToList() };
         if (s.W is { } sw) n.W = new WinchState { Speed = sw.Speed, Pull = sw.Pull, Len = sw.Len, Grab = sw.Grab, Hand = sw.Hand, Wait = sw.Wait };
         Build(n, l); Placed.Add(n); Sel = n; Update(n); return n;
+    }
+    // ---- the visible body of a light: a ball or a flat panel (a light sign), glowing in the light's colour
+    static void DropShape(CustomInstance i) { if (i.ShapeGo != null) { try { i.ShapeGo.Dispose(); } catch { } } i.ShapeGo = null; i.ShapeTr = 0; i.ShapeRend = 0; i.ShapeBuilt = -1; i.ShapeCol = -1; }
+    static void ShapeTick(CustomInstance i, Vector3 lp, Quaternion lr, bool lit)
+    {
+        try
+        {
+            if (i.Shape == 0) { DropShape(i); return; }
+            if (i.ShapeGo == null || Unity.IsNull(i.ShapeGo.Target) || i.ShapeBuilt != i.Shape)
+            {
+                DropShape(i);
+                i.ShapeGo = OwnedGameObject.Create("Hank.LightShape " + i.Id);
+                i.ShapeTr = Winch.PrimShape(i.ShapeGo.Transform, i.Shape == 1 ? 0 : 3, out i.ShapeRend);
+                i.ShapeBuilt = i.Shape; i.ShapeCol = -1;
+            }
+            // lit = the light's own colour, brightened; off = dark
+            var k = lit ? ((int)(Math.Min(1f, i.Cr * 1.1f) * 255) << 16) | ((int)(Math.Min(1f, i.Cg * 1.1f) * 255) << 8) | (int)(Math.Min(1f, i.Cb * 1.1f) * 255) : 0x2a2a2a;
+            if (k != i.ShapeCol && i.ShapeRend != 0) { i.ShapeCol = k; var m = Winch.MatShape(((k >> 16) & 255) / 255f, ((k >> 8) & 255) / 255f, (k & 255) / 255f); if (m != 0) Unity.Call(i.ShapeRend, "set_sharedMaterial", m); }
+            var s = i.Scale; var sc = i.Shape == 1 ? new Vector3(i.ShW * s * i.Sx, i.ShW * s * i.Sx, i.ShW * s * i.Sx) : new Vector3(i.ShW * s * i.Sx, i.ShH * s * i.Sy, 0.05f * s * i.Sz);
+            var vis = (byte)(i.Visible ? 1 : 0); Unity.Call(i.ShapeGo.Target, "SetActive", (nint)(&vis));
+            Unity.Call(i.ShapeGo.Transform, "set_position", (nint)(&lp)); Unity.Call(i.ShapeGo.Transform, "set_rotation", (nint)(&lr)); Unity.Call(i.ShapeGo.Transform, "set_localScale", (nint)(&sc));
+        }
+        catch (Exception e) { Log("light shape: " + e.Message); }
+    }
+
+    /// <summary>Another light on this object: a light source placed on it and attached to it (so it follows it); the object can carry as many as wanted.</summary>
+    internal static CustomInstance? AddLightTo(CustomInstance o)
+    {
+        var n = new CustomInstance { Id = ++nextId, Category = "", Name = LightOnly, Pos = o.Pos, Yaw = o.Yaw, Pitch = o.Pitch, Roll = o.Roll, Scale = 1f, HasLight = true, LPitch = 90f, Shape = o.Shape, ShW = o.ShW, ShH = o.ShH, I = o.I, R = o.R, B = o.B, S = o.S, Cr = o.Cr, Cg = o.Cg, Cb = o.Cb, LightType = o.LightType, Shadows = o.Shadows };
+        if (!o.HasLight) { n.Pos = new Vector3(o.Pos.X, o.Pos.Y + 1f, o.Pos.Z); n.Shape = 0; }
+        Build(n, null); Placed.Add(n); Attach(n, o); Update(n); Sel = n;
+        Log($"{n.Label} added on {o.Label}"); return n;
     }
     static float blinkClock;
     /// <summary>Every frame: the blinking lights are switched on / off (clock in seconds).</summary>
     internal static void BlinkTick(float clk)
     {
         blinkClock = clk;
+        Dbg.T("BlinkTick: Winch.Frame");
         Winch.Frame();
+        Dbg.T("BlinkTick: HueTick");
         try { HueTick(); } catch (Exception e) { Log("hue: " + e.Message); }
+        Dbg.T("BlinkTick: CamTick");
+        try { CamTick(); } catch (Exception e) { Log("camera: " + e.Message); }
+        Dbg.T("BlinkTick: ObjectCollision");
         ObjectCollision.Tick(Placed, Carrying);
+        Dbg.T("BlinkTick: lights");
         foreach (var i in Placed)
         {
             if (!i.HasLight || i.Bk <= 0.01f || i.LightComp == 0 || Unity.IsNull(i.LightComp)) continue;
-            var en = (byte)(i.LightOn && (clk * i.Bk) % 1f < Math.Clamp(i.Bd, 1f, 99f) / 100f ? 1 : 0);
+            var en = (byte)(i.LightOn && (!LightsOff || i.Name == CamName) && (clk * i.Bk) % 1f < Math.Clamp(i.Bd, 1f, 99f) / 100f ? 1 : 0);
             Unity.Call(i.LightComp, "set_enabled", (nint)(&en));
         }
     }
@@ -1228,6 +1370,7 @@ internal static unsafe class CustomObjectsStore
     {
         try { Winch.Remove(i); } catch { }
         if (i.DroneId != 0) { try { global::TimelineFx.TimelineFxMod.DroneObjRemove(i.DroneId); } catch { } i.DroneId = 0; }
+        DropShape(i);
         try { i.Root?.Dispose(); } catch { } try { if (i.LightComp != 0 && !Unity.IsNull(i.LightComp)) { var off = (byte)0; Unity.Call(i.LightComp, "set_enabled", (nint)(&off)); } i.LightGo?.Dispose(); } catch { }
         foreach (var ch in Placed.Where(c => c.ParentId == i.Id)) ch.ParentId = 0;
         Placed.Remove(i); if (Sel == i) Sel = Placed.Count > 0 ? Placed[^1] : null;
@@ -1269,7 +1412,7 @@ internal static unsafe class CustomObjectsStore
             {
                 ["parent"] = saved.FindIndex(p => p.Id == o.ParentId), ["lpx"] = o.LPos.X, ["lpy"] = o.LPos.Y, ["lpz"] = o.LPos.Z, ["lrx"] = o.LRot.X, ["lry"] = o.LRot.Y, ["lrz"] = o.LRot.Z, ["lrw"] = o.LRot.W, ["lsc"] = o.LScale,
                 ["name"] = o.Name, ["x"] = o.Pos.X, ["y"] = o.Pos.Y, ["z"] = o.Pos.Z, ["yaw"] = o.Yaw, ["pitch"] = o.Pitch, ["roll"] = o.Roll, ["scale"] = o.Scale, ["sx"] = o.Sx, ["sy"] = o.Sy, ["sz"] = o.Sz, ["hidden"] = o.Hidden,
-                ["hasLight"] = o.HasLight, ["lightOn"] = o.LightOn, ["type"] = o.LightType, ["intensity"] = o.I, ["range"] = o.R, ["beam"] = o.B, ["soft"] = o.S,
+                ["camtrack"] = o.CamTrack, ["shape"] = o.Shape, ["shw"] = o.ShW, ["shh"] = o.ShH, ["hasLight"] = o.HasLight, ["lightOn"] = o.LightOn, ["type"] = o.LightType, ["intensity"] = o.I, ["range"] = o.R, ["beam"] = o.B, ["soft"] = o.S,
                 ["r"] = o.Cr, ["g"] = o.Cg, ["b"] = o.Cb, ["shadows"] = o.Shadows, ["lx"] = o.Lx, ["ly"] = o.Ly, ["lz"] = o.Lz, ["lpitch"] = o.LPitch, ["lyaw"] = o.LYaw, ["lens"] = o.Lens, ["bk"] = o.Bk, ["bd"] = o.Bd, ["col"] = o.ColType, ["colboxes"] = new JsonArray(o.ColBoxes.Select(b => (JsonNode?)new JsonArray(b.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray())).ToArray()), ["winch"] = o.W != null, ["hue"] = o.Hue, ["wax"] = o.RopeAt.X, ["way"] = o.RopeAt.Y, ["waz"] = o.RopeAt.Z, ["wspeed"] = o.W?.Speed ?? 0f, ["wpull"] = o.W?.Pull ?? 0f, ["wlen"] = o.W?.Len ?? 0f, ["wgrab"] = o.W?.Grab ?? 0f, ["wwait"] = o.W?.Wait ?? 2f, ["whand"] = o.W?.Hand ?? 2,
             });
         var file = LayoutFile(map, name); Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
@@ -1297,6 +1440,7 @@ internal static unsafe class CustomObjectsStore
                 var inst = new CustomInstance
                 {
                     Id = ++nextId, Category = "", Name = nm, Pos = new Vector3(F("x"), F("y"), F("z")), Yaw = F("yaw"), Pitch = F("pitch"), Roll = F("roll"), Scale = F("scale", 1f), Sx = F("sx", 1f), Sy = F("sy", 1f), Sz = F("sz", 1f), Hidden = Bo("hidden", false),
+                    CamTrack = Bo("camtrack", true), Shape = (int)F("shape"), ShW = F("shw", 0.5f), ShH = F("shh", 0.5f),
                     HasLight = Bo("hasLight", false), LightOn = Bo("lightOn", true), LightType = (int)F("type"), I = F("intensity", 4), R = F("range", 60), B = F("beam", 100), S = F("soft", 0.2f),
                     Cr = F("r", 1), Cg = F("g", 0.95f), Cb = F("b", 0.8f), Shadows = (int)F("shadows", 2), Lx = F("lx"), Ly = F("ly"), Lz = F("lz"), LPitch = F("lpitch"), LYaw = F("lyaw"), Lens = (int)F("lens"), Bk = F("bk"), Bd = F("bd", 50f), TopY = l?.TopY ?? 0.5f,
                     ColType = (int)F("col", l?.Collision ?? 0), ColBoxes = ReadBoxes(j["colboxes"]), Hue = F("hue"), RopeAt = new Vector3(F("wax"), F("way", 1f), F("waz")),

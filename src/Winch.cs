@@ -29,7 +29,7 @@ internal sealed unsafe class WinchState
     public Vector3[] P = new Vector3[N + 1], Prev = new Vector3[N + 1];
     public bool RopeInit; public float VY, FallT; public bool Reeled; public float ReeledAt;   // Reeled: the let-go handle has reached the winch and now goes back out
     public int Mode;                               // 0 idle, 1 pulling, 2 handle going back out
-    public Vector3 Lean; public readonly List<(Vector3 Hip, Vector3 Top, Vector3 Lean, float Blend, float Drum)> Rec = new(); public float Blend, DrumAngle, DrumRate, GrabTime, HintAt = -99f, LastDist;
+    public Vector3 Lean; public readonly List<(Vector3 Hip, Vector3 Top, Vector3 Lean, float Blend, float Drum, bool Back)> Rec = new(); public float Blend, DrumAngle, DrumRate, GrabTime, HintAt = -99f, LastDist;
     public Vector3 Top, LastRider;
     public bool TopInit;
     public void Dispose0()
@@ -138,6 +138,13 @@ internal static unsafe class Winch
 
     // ------------------------------------------------------------------ the pieces (unlit flat colours, like the other custom objects)
     static readonly Dictionary<int, nint> mats = new();
+    internal static nint MatShape(float r, float g, float b) => Mat(r, g, b);
+    internal static nint PrimShape(nint parent, int type, out nint rend)
+    {
+        var tr = Prim(parent, type, new Vector3(0, 0, 0), new Vector3(1, 1, 1), Id, (0.5f, 0.5f, 0.5f)); rend = 0;
+        if (tr != 0) { var go = Unity.Call(tr, "get_gameObject"); rend = Unity.GetComponent(go, Unity.Class("UnityEngine.Renderer")); }
+        return tr;
+    }
     static nint Mat(float r, float g, float b)
     {
         var key = ((int)(r * 255) << 16) | ((int)(g * 255) << 8) | (int)(b * 255);
@@ -248,6 +255,8 @@ internal static unsafe class Winch
         w.Built = false;   // the handle and the strap are built by the first Tick (they live in the world, not under the object)
     }
 
+    static float repMissAt;
+
     static void BuildLoose(CustomInstance inst, WinchState w)
     {
         Log("build handle+strap #" + inst.Id + ": start");
@@ -325,7 +334,7 @@ internal static unsafe class Winch
     // The rider's root object stays at the world origin: the body is the "QuickRigCharacter_Hips" bone, which really moves.
     static nint hipsTr; static float hipsScan; static bool hipsLogged;
     static bool repPosed, repPoseLogged;
-    static bool HipsPos(out Vector3 p)
+    internal static bool HipsPos(out Vector3 p)
     {
         p = default;
         try
@@ -352,6 +361,7 @@ internal static unsafe class Winch
 
     internal static void Tick(CustomInstance inst)
     {
+        Dbg.T("Winch.Tick #" + inst.Id);
         var w = inst.W; if (w == null || inst.Root == null || Unity.IsNull(inst.Root.Target)) return;
         var dt = Math.Clamp(Unity.Time - lastFrame, 0.001f, 0.05f);
         if (!w.Built) { try { BuildLoose(inst, w); } catch (Exception e) { Log("build: " + e.Message); return; } }
@@ -382,11 +392,18 @@ internal static unsafe class Winch
             if (w.Mode != 0) Release("replay");
             if (w.Rec.Count > 0 && HipsPos(out var rh))
             {
-                var bi = -1; var bd = 0.5f;   // only samples where the rider really held the rope (the first ones, taken at the moment of the grab, would show the rope held while the rider just stands there at the start of the clip)
-                for (var i = w.Rec.Count - 1; i >= 0; i--) { if (w.Rec[i].Blend < 0.6f) continue; var r = w.Rec[i].Hip; var dd = Len(new Vector3(r.X - rh.X, r.Y - rh.Y, r.Z - rh.Z)); if (dd < bd) { bd = dd; bi = i; if (dd < 0.15f) break; } }
+                // the sample taken where the replayed rider is: first only samples where the rider really held the rope (the first ones, taken at the moment of the grab, would show the rope held while the rider just stands there at the start of the clip),
+                // then, if none is near enough, a looser search (the replayed rider is not always at exactly the recorded place: the handle must not be lost)
+                var bi = -1;
+                foreach (var (minBlend, maxD) in new[] { (0.6f, 1.2f), (0.3f, 2.5f) })
+                {
+                    var bd = maxD;
+                    for (var i = w.Rec.Count - 1; i >= 0; i--) { if (!w.Rec[i].Back && w.Rec[i].Blend < minBlend) continue; var r = w.Rec[i].Hip; var dd = Len(new Vector3(r.X - rh.X, r.Y - rh.Y, r.Z - rh.Z)); if (dd < bd) { bd = dd; bi = i; if (dd < 0.15f) break; } }
+                    if (bi >= 0) break;
+                }
                 if (bi >= 0) { var r = w.Rec[bi]; w.Top = r.Top; w.Lean = r.Lean; w.Blend = r.Blend; w.DrumAngle = r.Drum; w.DrumRate = 0; repShown = true; }
             }
-            if (!repShown) { w.Top = restTop; w.Blend = 0; w.DrumRate = 0; }
+            if (!repShown) { w.Top = restTop; w.Blend = 0; w.DrumRate = 0; if (Unity.Time - repMissAt > 5f) { repMissAt = Unity.Time; Log($"replay: no recorded sample near the rider (samples {w.Rec.Count}, rider found {HipsPos(out _)})"); } }
             // the arms are posed on the drawn bones (the replay only records the physics): posed again here, and the handle goes to the hands
             if (repShown && w.Blend > 0.3f && hipsTr != 0 && !Unity.IsNull(hipsTr))
             {
@@ -491,8 +508,10 @@ internal static unsafe class Winch
             if (hintWasHolding && !holdingNow) hintSuppressed = true;   // let go: stays away until the rider leaves the handle
             hintWasHolding = holdingNow;
             if (!near && !holdingNow) hintSuppressed = false;
-            if (holdingNow) { lastNearT = Unity.Time; GrabHint(true, true); }
+            if (GameConsole.IsOpen) GrabHint(false);
+            else if (holdingNow) { lastNearT = Unity.Time; GrabHint(true, true); }
             else if (armedAt >= 0 || inRep) GrabHint(false);
+            else if (GameConsole.IsOpen) GrabHint(false);   // the game's console is open: the hint would sit on top of it
             else if (near && !hintSuppressed) { lastNearT = Unity.Time; GrabHint(true, false); }
             else if (hintHolding || hintSuppressed || Unity.Time - lastNearT > 0.3f) GrabHint(false);
         }
@@ -505,7 +524,8 @@ internal static unsafe class Winch
         w.LastRider = rp;
         if (!inRep) w.Blend += ((w.Mode == 1 ? 1f : 0f) - w.Blend) * Math.Min(1f, 7f * dt);
         w.DrumAngle = (w.DrumAngle + w.DrumRate * dt * 57.29578f) % 360f;
-        if (w.Mode == 1 && haveRider && Unity.Time - w.GrabTime > 0.6f) { w.Rec.Add((rp, w.Top, w.Lean, w.Blend, w.DrumAngle)); if (w.Rec.Count > 30000) w.Rec.RemoveRange(0, 5000); }
+        // mode 2: the let-go handle going back to the winch is recorded too, the replay shows it
+        if (haveRider && (w.Mode == 1 && Unity.Time - w.GrabTime > 0.6f || w.Mode == 2)) { w.Rec.Add((rp, w.Top, w.Lean, w.Blend, w.DrumAngle, w.Mode == 2)); if (w.Rec.Count > 30000) w.Rec.RemoveRange(0, 5000); }
         if (w.DrumPivot != 0) { var q = CustomObjectsStore.Euler(w.DrumAngle, 0, 0); Unity.Call(w.DrumPivot, "set_localRotation", (nint)(&q)); }
 
         // ---- the handle: lies on the snow at rest, hangs from the strap when held
@@ -523,8 +543,9 @@ internal static unsafe class Winch
             Unity.Call(w.HandleTr, "set_position", (nint)(&top)); Unity.Call(w.HandleTr, "set_rotation", (nint)(&hq));
             var on = (byte)(vis ? 1 : 0); Unity.Call(w.Handle!.Target, "SetActive", (nint)(&on)); Unity.Call(w.Rope!.Target, "SetActive", (nint)(&on));
         }
-        if (vis) StepRope(w, anchor, top, w.Mode == 1 || repShown ? 1.0015f : 1.02f, dt);
-        if (vis && (w.Mode == 1 && w.Blend > 0.3f || repShown))
+        var repHeld = repShown && w.Blend > 0.3f;   // a replayed handle going back to the winch is not held: its strap hangs and is reeled like in the game
+        if (vis) StepRope(w, anchor, top, w.Mode == 1 || repHeld ? 1.0015f : 1.02f, dt);
+        if (vis && (w.Mode == 1 && w.Blend > 0.3f || repHeld))
             for (var i = 1; i < WinchState.N; i++) { var t = i / (float)WinchState.N; w.P[i] = Lerp(anchor, top, t); w.Prev[i] = w.P[i]; }   // held: the strap is a straight, tight line
     }
 

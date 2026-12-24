@@ -26,7 +26,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
 
     // ---------------------------------------------------------------- Settings
 
-    [Choice("Replay camera", "Off", "Off", "Follow cam", "POV", "Drone view", Key = "mode", Section = "Mode",
+    [Choice("Replay camera", "Off", "Off", "Follow cam", "POV", "Drone view", "Camera view", Key = "mode", Section = "Mode",
         Tooltip = "Off = the game's replay camera. Follow cam = a cameraman films the rider. POV = first person, locked on the rider's head. Drone view = filmed from a drone (the game drone, or a drone light chosen in the Drone tab). Replaces the keyframe camera while on.")]
     public string Mode { get; private set; } = "Off";
 
@@ -59,6 +59,8 @@ public sealed unsafe class ReplayCameraMod : PackPart
     public float DvLcb { get; private set; } = 1;
     /// <summary>True while the camera is the drone view (the drone's body is then not drawn).</summary>
     public bool DroneViewOn => activeMode == "Drone view";
+    /// <summary>Filmed from a Camera Tripod object (Photo camera tab).</summary>
+    public bool CameraViewOn => activeMode == "Camera view";
 
     // ---- Follow cam
     [Choice("Shot preset", "Behind", "Behind", "Side (right)", "Side (left)", "Front", "Drone", "Skate fisheye", "Low chase", "In-game camera", "In-game drone", "Custom", Key = "cam_style", Section = "Follow cam",
@@ -601,12 +603,13 @@ public sealed unsafe class ReplayCameraMod : PackPart
 
         var cam = ResolveCamera();
         if (cam == 0) return;
+        PhotoCam.ViewCam = cam;
 
         var frame = FrameCount;
         if (frame != lastFrame)
         {
             lastFrame = frame;
-            havePose = mode == "POV" ? ComputePov(cam) : mode == "Drone view" ? ComputeDroneView(cam) : ComputeFollow(cam);
+            havePose = mode == "POV" ? ComputePov(cam) : mode == "Drone view" ? ComputeDroneView(cam) : mode == "Camera view" ? ComputeCameraView(cam) : ComputeFollow(cam);
         }
         ApplyTimeScale();
         if (!havePose) return;
@@ -824,6 +827,20 @@ public sealed unsafe class ReplayCameraMod : PackPart
     float sweepDeg;
 
     /// <summary>The camera sits on the drone (the game drone, or the drone light chosen in the Drone tab) and looks where it looks, plus the view offsets.</summary>
+    bool ComputeCameraView(nint cam)
+    {
+        CustomObjectsStore.PhotoAimNow();   // aimed just before it is filmed, in the same frame (no lag or jitter from the order of the updates)
+        if (!CustomObjectsStore.PhotoPose(out var p, out var q)) return false;
+        poseP = p; poseR = q; fovShown = GameFov(); poseFov = 0;   // the game's field of view and its keyframes (FOV, exposure, fisheye... have their own tabs)
+        // the focal length of the camera zooms the game's view: 35 mm = the game's field of view, 14 mm wider, 200 mm closer
+        if (Math.Abs(PhotoCam.Focal - 35f) > 0.5f && fovShown > 1f)
+        {
+            var half = Math.Atan(Math.Tan(fovShown * Math.PI / 360.0) * 35.0 / Math.Max(PhotoCam.Focal, 5f));
+            poseFov = Math.Clamp((float)(half * 360.0 / Math.PI), 4f, 150f); fovShown = poseFov;
+        }
+        return true;
+    }
+
     bool ComputeDroneView(nint cam)
     {
         if (!TimelineFx.TimelineFxMod.DroneViewPose(out var p, out var q)) return false;

@@ -39,6 +39,7 @@ public sealed unsafe partial class LookAroundMod
     string HudNextName => Assigned("menu_hud_next", Q.HudNextName);
     string ThemesButtonName => Assigned("menu_themes", Q.ThemesButtonName);
     string HudButtonName => Assigned("menu_hud", Q.HudButtonName);
+    string LightsButtonName => Assigned("menu_lights", Q.LightsButtonName);
     string EditorButtonName => "Menu / Options";
     string ModsButtonName => "View / Share";
     string SetButtonName(int i) => Assigned("menu_set" + (i + 1), i == 0 ? Q.Set1ButtonName : i == 1 ? Q.Set2ButtonName : Q.Set3ButtonName);
@@ -56,7 +57,7 @@ public sealed unsafe partial class LookAroundMod
     bool ZoomBlocked(PadBtn b) => ShowMenu && (Parse(HudPrevName) == b || Parse(HudNextName) == b || Parse(DirectPovName) == b || Parse(DetachButtonName) == b
         || Parse(PadOvButtonName) == b || Parse(ThemesButtonName) == b || Parse(ShortcutsButtonName) == b || Parse(SpawnButtonName) == b
         || Parse(CameraButtonName) == b || Parse(CustomButtonName) == b || Parse(ModsButtonName) == b
-        || Parse(FunButtonName) == b || Parse(OverlayButtonName) == b || Parse(MuteButtonName) == b || Parse(HudButtonName) == b
+        || Parse(FunButtonName) == b || Parse(OverlayButtonName) == b || Parse(MuteButtonName) == b || Parse(HudButtonName) == b || Parse(LightsButtonName) == b
 );   // a button that runs a menu action must not also zoom
 
     // ---------------------------------------------------------------- Buttons
@@ -248,7 +249,7 @@ public sealed unsafe partial class LookAroundMod
         if (looking && (Math.Abs(pad.RightX) > 0.01f || Math.Abs(pad.RightY) > 0.01f || RearHeld(pad)))
             menuHideUntil = now + Stopwatch.Frequency * 4 / 10;
         var show = ShowMenu && menuOpen && (lingerEnd != 0 || phase == Phase.Looking || stickyMuted) && now >= menuHideUntil;
-        if (show) Draw(pad);
+        if (show) { Dbg.T("quick menu draw"); Draw(pad); }
         else overlay.Hide();
     }
 
@@ -262,7 +263,7 @@ public sealed unsafe partial class LookAroundMod
             else if (ParseKey(name) is { } k) items.Add((100, new(PadBtn.A, action, "", false, false, HasIcon: false, Value: KeyLabel(k))));
         }
         A(CameraButtonName, "Cameras"); A(CustomButtonName, "Custom objects"); A(SpawnButtonName, "Spawn menu"); A(EditorButtonName, "Settings / Binds / Themes"); A(ThemesButtonName, "Themes"); A(ModsButtonName, "Mods");
-        A(ShortcutsButtonName, "Quick Actions"); A(DetachButtonName, "Detach both skis"); A(FunButtonName, "Fun overlays"); A(HudButtonName, "HUD on / off");
+        A(ShortcutsButtonName, "Quick Actions"); A(DetachButtonName, "Detach both skis"); A(FunButtonName, "Fun overlays"); A(HudButtonName, "HUD on / off"); A(LightsButtonName, "Custom lights on / off");
         A(OverlayButtonName, "Mod trick banners"); A(MuteButtonName, "Banner sound on / off"); A(PadOvButtonName, "Input visualizer"); A(DirectPovName, "POV camera"); A(DirectFollowName, "Follow cam"); A(DirectDroneName, "Drone camera");
         A(DirectGameName, "Game camera"); A(HudPrevName, "Theme previous"); A(HudNextName, "Theme next"); A(RearButtonName, "Look behind");
         return items.OrderBy(i => i.Order).Select(i => i.Row).ToList();
@@ -325,6 +326,7 @@ public sealed unsafe partial class LookAroundMod
             if (P(MuteButtonName) && Shared.Main is { } rbm) { rbm.ToggleSoundMute(); Linger("mute", now); return; }
             if (HankHudMod.Instance is not null && P(ThemesButtonName)) { Flash("themes", now, OpenTheme); return; }
             if (P(PadOvButtonName)) { PadOverlayMod.Instance?.ToggleManual(); Linger("padov", now); return; }
+            if (P(LightsButtonName)) { CustomObjectsStore.LightsOff = !CustomObjectsStore.LightsOff; Log($"quick menu: custom lights -> {(CustomObjectsStore.LightsOff ? "off" : "on")}"); Linger("lights", now); return; }
             // Straight to a camera, without the camera list.
             if (PlayCamerasMod.Instance is { } pcm)
                 foreach (var (button, camera) in new[] { (DirectPovName, "POV"), (DirectFollowName, "Follow cam"), (DirectDroneName, "Drone"), (DirectGameName, "Game camera") })
@@ -410,6 +412,7 @@ public sealed unsafe partial class LookAroundMod
     {
         var rows = new List<QuickMenuOverlay.Row>();
         string title;
+        Dbg.T("quick menu: rows");
         var cams = PlayCamerasMod.Instance;
         if (page == MenuPage.Main)
         {
@@ -436,6 +439,7 @@ public sealed unsafe partial class LookAroundMod
             if (HankHudMod.Instance is { } hh) Add(HudButtonName, "HUD", hh.Enabled && hh.Show && !hh.Hidden ? "ON" : "OFF", hh.Enabled && hh.Show && !hh.Hidden, "hudonoff");
             if (Shared.Main is { } ovl) Add(OverlayButtonName, "Mod trick banners", ovl.BannerOn ? "ON" : "OFF (game's)", ovl.BannerOn, "overlay");
             if (Shared.Main is { } rbs) Add(MuteButtonName, "Banner sound", rbs.SoundMuted ? "OFF" : "ON", !rbs.SoundMuted, "mute");
+            Add(LightsButtonName, "Custom lights", CustomObjectsStore.LightsOff ? "OFF" : "ON", !CustomObjectsStore.LightsOff, "lights");
             if (PadOverlayMod.Instance is { } pov) Add(PadOvButtonName, "Input visualizer", pov.Visible ? "ON" : "OFF", pov.Visible, "padov");
             if (cams is not null)
             {
@@ -477,6 +481,7 @@ public sealed unsafe partial class LookAroundMod
         // Smaller window and text: the scale shrinks when the list is long so it always fits the screen.
         var units = 66f + 14f + rows.Sum(r => r.Small ? 40f : 62f);
         var percent = Math.Min(MenuScale * 0.8f, 62000f / units);   // never taller than ~60% of the screen: it stays clear of the HUD windows
+        Dbg.T("quick menu: overlay.Show");
         overlay.Show(title, rows, CurrentStyle(), percent, MenuOpacity, HankHudMod.Instance?.CurrentLook);
     }
 }

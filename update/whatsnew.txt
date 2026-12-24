@@ -1,9 +1,6 @@
 Hank Mod Pack 2.2
-- Custom objects, folder Rails: 3 new objects with textures: Concrete Pipe, Pvc Pipe, Steelbeam.
-- Pvc Pipe replaced by a new straight round tube (4 m long); Concrete Pipe and Steelbeam shine less.
-- Rail collision: shown as a round tube (not a box) in the edit window, and thick pipes get a thicker round rail (up to 30 cm radius, was 12).
-- Rail collision: making the box thicker than it is long no longer turns the rail by 90 degrees.
-- Replay effects: the Weather tab no longer picks up the options of the game "Editing curve insert" menu (Length, Direction, Width, Start Height...).
-- Replay effects: the lights options are back (the wrong game menu was read for the options).
-- Replay effects: an option that keeps changing while the replay plays no longer places a keyframe every few frames.
-- Replay effects: more detailed log around the pad focus (L1+R1), to track down a crash.
+- New Camera Tripod object (Tools folder) and Photo camera tab in the replay editor: film from the camera with a viewfinder, keyframed views and a shutter.
+- New Fisheye tab: 4:3 / 16:9 / 21:9 bars, vignette, round frame, exported with the video.
+- Custom lights: visible body, several lights per object, on / off from the quick menu (key L) and from the replay Lights tab.
+- Winch replay fixes, Quick Actions /join and /train.
+- Free Look: fixed the quick menu freeze.

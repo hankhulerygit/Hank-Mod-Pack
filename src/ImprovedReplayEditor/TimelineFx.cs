@@ -246,6 +246,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         previewTod = -1; previewShake = null; previewUntil = 0;
         maxSeen = 0; curFrame = 0; playhead = 0;
         lastCam = 0; lastPosOffset = default; lastRotOffset = Quaternion.Identity;
+        try { HankModPack.PhotoCam.ResetLook(); } catch { }
         Log("TLFX: state reset");
     }
 
@@ -935,6 +936,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             case "Camera Shake": k.D.ShakeOn = true; if (k.D.Shake <= 0) k.D.Shake = 0.3f; break;
             case "Follow cam": case "POV": EnsureCam(k, tab); break;
             case "Input Visualizer": foreach (var (l, v) in PadSnapshot()) if (!k.D.Fx.ContainsKey(l)) k.D.Fx[l] = v; break;
+            case "Photo camera": foreach (var (l, v) in PhotoSnapshot()) if (!k.D.Fx.ContainsKey(l)) k.D.Fx[l] = v; break;
             default:
                 foreach (var m in members ?? Enumerable.Empty<FxParam>())
                     if (!k.D.Fx.ContainsKey(m.Label)) { try { k.D.Fx[m.Label] = FxRead(m); } catch { } }
@@ -1016,6 +1018,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                     foreach (var (l, v) in rc0.CameraSnapshot()) if (InTab(l, tab)) d.Fx[l] = EvalSky(l) ?? v;
                 break;
             case "Input Visualizer": foreach (var (l, v) in PadSnapshot()) d.Fx[l] = EvalSky(l) ?? v; break;
+            case "Photo camera": foreach (var (l, v) in PhotoSnapshot()) d.Fx[l] = EvalSky(l) ?? v; break;
             default:
                 foreach (var p in fx.Where(p => GroupOfFx(p.Label) == tab)) { try { d.Fx[p.Label] = FxRead(p); } catch { } }
                 break;
@@ -1086,6 +1089,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 EnsureCam(k, tab);
                 break;
             case "Input Visualizer": foreach (var (l, v) in PadSnapshot()) k.D.Fx[l] = v; break;
+            case "Photo camera": foreach (var (l, v) in PhotoSnapshot()) k.D.Fx[l] = v; break;
             default:
                 foreach (var m in members ?? Enumerable.Empty<FxParam>())
                     if (k.D.Fx.ContainsKey(m.Label)) { k.D.Fx[m.Label] = m.Default; try { FxWrite(m, m.Default); } catch { } }
@@ -1285,7 +1289,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (k.Length == 0) return null;
         var f = CurFrame;
         if (f < k[0].Frame) return null;
-        if (label is "Cam/FollowOn" or "Cam/PovOn" or "Cam/DroneOn" or "Cam/Mode" or "Pad/Show" or "Pad/Theme" or "Pad/Pos")
+        if (label is "Cam/FollowOn" or "Cam/PovOn" or "Cam/DroneOn" or "Cam/Mode" or "Pad/Show" or "Pad/Theme" or "Pad/Pos" || label.StartsWith("Photo/"))
         {
             // The on / off switches of the cameras are not blended: the value holds from a keyframe until the next one.
             // (Every other camera value, FOV, distance, angle... is blended smoothly between keyframes, like the effects.)
@@ -1714,6 +1718,78 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         var k = SelOrCreate(); foreach (var (l, x) in PadSnapshot()) if (!k.D.Fx.ContainsKey(l)) k.D.Fx[l] = x;
         k.D.Fx[label] = v; dirty = true; SyncKeyframes();
     }
+    // ---- Photo camera keyframes (Photo/Yaw, Pitch, Track, Focal, Side Bars, Top Bars): the camera on its tripod and the black bars change along the replay
+    static IEnumerable<(string, float)> PhotoSnapshot()
+    {
+        var c = HankModPack.PhotoCam.Current;
+        yield return ("Photo/Yaw", c?.HeadYaw ?? 0f); yield return ("Photo/Pitch", c?.HeadPitch ?? 0f); yield return ("Photo/Track", c is { CamTrack: true } ? 1f : 0f);
+        yield return ("Photo/View", HankModPack.PhotoCam.Viewing ? 1f : 0f); yield return ("Photo/Cam", HankModPack.PhotoCam.Index);
+        if (c != null) { yield return ("Photo/X", c.Pos.X); yield return ("Photo/Y", c.Pos.Y); yield return ("Photo/Z", c.Pos.Z); yield return ("Photo/Body", c.Yaw); }
+        yield return ("Photo/Focal", HankModPack.PhotoCam.Focal); yield return ("Photo/Vig", HankModPack.PhotoCam.Vig); yield return ("Photo/VigSize", HankModPack.PhotoCam.VigSize); yield return ("Photo/VigSoft", HankModPack.PhotoCam.VigSoft); yield return ("Photo/Circle", HankModPack.PhotoCam.Circle); yield return ("Photo/CircleSoft", HankModPack.PhotoCam.CircleSoft);
+        yield return ("Photo/Round", HankModPack.PhotoCam.Round); yield return ("Photo/Inset", HankModPack.PhotoCam.Inset); yield return ("Photo/Soft", HankModPack.PhotoCam.Soft); yield return ("Photo/Side Bars", HankModPack.PhotoCam.SideBars); yield return ("Photo/Top Bars", HankModPack.PhotoCam.TopBars);
+    }
+    void PhotoWrite(string label, float v)
+    {
+        if (!inReplay) return;
+        var k = SelOrCreate(); foreach (var (l, x) in PhotoSnapshot()) if (!k.D.Fx.ContainsKey(l)) k.D.Fx[l] = x;
+        k.D.Fx[label] = v; dirty = true; SyncKeyframes();
+        if (label is "Photo/Side Bars" or "Photo/Top Bars" or "Photo/Vig" or "Photo/VigSize" or "Photo/VigSoft" or "Photo/Circle" or "Photo/CircleSoft") { try { MirrorFisheyeToGame(); } catch (Exception e) { LogOnce("fishmirror", e); } }
+    }
+    /// <summary>The exported video is drawn by the game, which does not see the mod's own overlays: the bars, the vignette and the round contour are also put on the game's own effects (Stylize), as keyframe values, so the export has them.</summary>
+    void MirrorFisheyeToGame()
+    {
+        if (!HankModPack.PhotoCam.MirrorGame) return;
+        var pc = HankModPack.PhotoCam.Vig; void G(string label, float v) { if (FxBy(label) is { } q) { var vv = Math.Clamp(v, q.Min, q.Max); if (q.IsInt) vv = MathF.Round(vv); FxSetKey(q, vv); } }
+        var sb = HankModPack.PhotoCam.SideBars; var tb = HankModPack.PhotoCam.TopBars;
+        G("Stylize/Vertical Bands", sb); G("Stylize/Horizontal Bands", tb); G("Stylize/Frame Bars", sb + tb > 0.001f ? 1f : 0f);
+        var c = HankModPack.PhotoCam.Circle; var outer = Math.Clamp(c / 160f, 0.05f, 1f);
+        G("Stylize/Circular", c > 0.1f ? 1f : 0f); if (c > 0.1f) { G("Stylize/Outer Ring", outer); G("Stylize/Inner Ring", outer * (1f - Math.Clamp(HankModPack.PhotoCam.CircleSoft / 100f, 0f, 1f) * 0.9f)); }
+        G("Stylize/Vignette", pc > 0.1f ? 1f : 0f); if (pc > 0.1f) G("Stylize/Vignette Fade", pc / 100f);
+    }
+    int photoViewKey = -1, photoSeg = int.MinValue;
+    void PhotoEval()
+    {
+        if (!inReplay) return;
+        // the keyed values are applied when the playhead enters a keyframe's stretch, not every frame: between two keyframes the camera can be turned by hand
+        var f0 = CurFrame; var seg = -1; foreach (var o in ordered) if (o.Frame <= f0 && o.D.Fx.Keys.Any(l => l.StartsWith("Photo/"))) seg = o.Frame;
+         var enter = seg != photoSeg; photoSeg = seg;
+        if (enter && EvalSky("Photo/Cam") is { } ci) HankModPack.PhotoCam.Index = (int)Math.Round(ci);
+        var c = HankModPack.PhotoCam.Current;
+        if (enter && c != null && EvalSky("Photo/X") is { } px && EvalSky("Photo/Y") is { } py && EvalSky("Photo/Z") is { } pz)
+        {
+            var by = EvalSky("Photo/Body") ?? c.Yaw;
+            if (Math.Abs(c.Pos.X - px) + Math.Abs(c.Pos.Y - py) + Math.Abs(c.Pos.Z - pz) + Math.Abs(c.Yaw - by) > 0.001f)
+            { c.Pos = new Vector3(px, py, pz); c.Yaw = by; try { HankModPack.CustomObjectsStore.Update(c); } catch (Exception e) { LogOnce("photopos", e); } }
+        }
+        // the view: from a keyframe to the next one the value is held, and it changes at once (a cut) at the next keyframe that has another
+        if (EvalSky("Photo/View") is { } vw)
+        {
+            var want = vw > 0.5f;
+            if (photoViewKey != (want ? 1 : 0))
+            {
+                photoViewKey = want ? 1 : 0;
+                if (HankModPack.ReplayCameraMod.Instance is { } rc && want != HankModPack.PhotoCam.Viewing) { if (want && c == null) { } else rc.SetMode(want ? "Camera view" : "Off"); }
+            }
+        }
+        else photoViewKey = -1;
+        if (enter && c != null && EvalSky("Photo/Track") is { } tr) c.CamTrack = tr > 0.5f;
+        if (enter && c != null && !c.CamTrack)
+        {
+            if (EvalSky("Photo/Yaw") is { } yw) c.HeadYaw = yw;
+            if (EvalSky("Photo/Pitch") is { } pt) c.HeadPitch = pt;
+        }
+        if (enter && EvalSky("Photo/Focal") is { } fo) HankModPack.PhotoCam.Focal = fo;
+        if (enter && EvalSky("Photo/Vig") is { } vg) HankModPack.PhotoCam.Vig = vg;
+        if (enter && EvalSky("Photo/VigSize") is { } vz) HankModPack.PhotoCam.VigSize = vz;
+        if (enter && EvalSky("Photo/VigSoft") is { } vs) HankModPack.PhotoCam.VigSoft = vs;
+        if (enter && EvalSky("Photo/Circle") is { } ci2) HankModPack.PhotoCam.Circle = ci2;
+        if (enter && EvalSky("Photo/CircleSoft") is { } cs2) HankModPack.PhotoCam.CircleSoft = cs2;
+        if (enter && EvalSky("Photo/Round") is { } rd) HankModPack.PhotoCam.Round = rd;
+        if (enter && EvalSky("Photo/Inset") is { } ins) HankModPack.PhotoCam.Inset = ins;
+        if (enter && EvalSky("Photo/Soft") is { } sf) HankModPack.PhotoCam.Soft = sf;
+        if (enter && EvalSky("Photo/Side Bars") is { } sb) HankModPack.PhotoCam.SideBars = sb;
+        if (enter && EvalSky("Photo/Top Bars") is { } tb) HankModPack.PhotoCam.TopBars = tb;
+    }
     void PadEval()
     {
         if (!inReplay || HankModPack.PadOverlayMod.Instance is not { } po) return;
@@ -1727,6 +1803,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     {
         try { ApplyLampValues(); } catch (Exception e) { LogOnce("lampvalues", e); }
         try { PadEval(); } catch (Exception e) { LogOnce("padeval", e); }
+        try { PhotoEval(); } catch (Exception e) { LogOnce("photoeval", e); }
         try { FreeReconcile(); FreeAimTick(); } catch (Exception e) { LogOnce("freereconcile", e); }
         if (Unity.Time < nextLampPass) return;
         nextLampPass = Unity.Time + 0.25f;
@@ -4218,6 +4295,33 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         }
     }
 
+    // ================= the Fisheye tab: lens, picture format (bars) and black contour, all through the game's own image effects =================
+
+    FxParam? FxBy(string label) => fx.FirstOrDefault(p => !p.Stale && p.Label == label);
+
+    /// <summary>Sets an image effect like the sliders of the other tabs do: the value goes to the game at once and to the selected keyframe (one is placed when none is selected).</summary>
+    void FxSetKey(FxParam q, float v)
+    {
+        var k = SelOrCreate(); k.D.Fx[q.Label] = v; dirty = true; fxPreviewUntil = Unity.Time + 1.5f;
+        try { FxWrite(q, v); PushFx(); } catch { }
+        SyncKeyframes();
+    }
+
+    static float ScreenAspect()
+    {
+        try { var sc = Unity.Class("UnityEngine.Screen"); var w = Il2Cpp.Unbox<int>(Unity.CallStatic(sc, "get_width")); var h = Il2Cpp.Unbox<int>(Unity.CallStatic(sc, "get_height")); if (w > 0 && h > 0) return w / (float)h; } catch { }
+        return 16f / 9f;
+    }
+
+    /// <summary>The black bars of a picture format on this screen: 4:3 on a wide screen = bars left and right, 21:9 = bars above and below (each bar is this share of the screen).</summary>
+    void FisheyeFormat(float aspect, string name)
+    {
+        var scr = ScreenAspect(); float vb = 0, hb = 0;
+        if (aspect < scr - 0.01f) vb = (1f - aspect / scr) / 2f; else if (aspect > scr + 0.01f) hb = (1f - scr / aspect) / 2f;
+        HankModPack.PhotoCam.SideBars = vb; HankModPack.PhotoCam.TopBars = hb; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Side Bars", vb); PhotoWrite("Photo/Top Bars", hb);
+        Log($"TLFX: fisheye tab: format {name} on a {scr:0.00} screen: side bars {vb:0.000}, top / bottom bars {hb:0.000}");
+    }
+
     // ================= fisheye (driven by the Replay Camera) =================
 
     FxParam? FisheyeParam()
@@ -4377,6 +4481,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (label.StartsWith("Env/")) return LampNames.Any(n => label.StartsWith("Env/" + n)) ? "Lights" : "Weather";
         if (label.StartsWith("Sun/") || label.StartsWith("Moon/")) return "Weather";
         if (label.StartsWith("Pad/")) return "Input Visualizer";
+        if (label.StartsWith("Photo/")) return "Photo camera";
         if (label.StartsWith("Cam/DroneOn")) return "Drone view";
         if (label.StartsWith("Cam/Pov")) return "POV";
         if (label.StartsWith("Cam/")) return "Follow cam";
@@ -4626,6 +4731,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         Tab("Lights", () =>
         {
             EditButtons(menu, AC, GS, "Lights", null);
+            menu.mfh("Custom object lights (placed objects)", GB(() => !HankModPack.CustomObjectsStore.LightsOff), SB(v => HankModPack.CustomObjectsStore.LightsOff = !v), false);
             foreach (var lamp in LampNames) { var ln = lamp; menu.Accordion(ln, AC(() => EnvSubRows(ln)), false); }
             menu.Accordion("Free Light", AC(() =>
             {
@@ -4788,6 +4894,73 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             });
         }
 
+        Tab("Photo camera", () =>
+        {
+            menu.Info(GS(() => HankModPack.PhotoCam.Status()), false, null, 0f);
+            EditButtons(menu, AC, GS, "Photo camera", null);
+            menu.Button("Place a camera in front of the view", AC(() => { HankModPack.PhotoCam.PlaceNew(); }));
+            menu.Accordion("Camera position and size", AC(() =>
+            {
+                HankModPack.CustomInstance? Cur() => HankModPack.PhotoCam.Current;
+                void Up(HankModPack.CustomInstance c) { try { HankModPack.CustomObjectsStore.Update(c); } catch (Exception e) { LogOnce("campos", e); } }
+                menu.Slider("Position X (m)", -3000f, 3000f, GF(() => Cur()?.Pos.X ?? 0f), SF(v => { if (Cur() is { } c) { c.Pos = new Vector3(v, c.Pos.Y, c.Pos.Z); Up(c); PhotoWrite("Photo/X", v); } }), 0.1f, 1);
+                menu.Slider("Height Y (m)", -500f, 2000f, GF(() => Cur()?.Pos.Y ?? 0f), SF(v => { if (Cur() is { } c) { c.Pos = new Vector3(c.Pos.X, v, c.Pos.Z); Up(c); PhotoWrite("Photo/Y", v); } }), 0.1f, 1);
+                menu.Slider("Position Z (m)", -3000f, 3000f, GF(() => Cur()?.Pos.Z ?? 0f), SF(v => { if (Cur() is { } c) { c.Pos = new Vector3(c.Pos.X, c.Pos.Y, v); Up(c); PhotoWrite("Photo/Z", v); } }), 0.1f, 1);
+                menu.Slider("Tripod turn (deg)", -180f, 360f, GF(() => Cur()?.Yaw ?? 0f), SF(v => { if (Cur() is { } c) { c.Yaw = v; Up(c); PhotoWrite("Photo/Body", v); } }), 1f, 0);
+                menu.Slider("Size", 0.2f, 6f, GF(() => Cur()?.Scale ?? 1f), SF(v => { if (Cur() is { } c) { c.Scale = v; Up(c); } }), 0.05f, 2);
+                menu.Button("Remove this camera", AC(() => { if (Cur() is { } c) HankModPack.CustomObjectsStore.Remove(c); }));
+            }), false);
+            menu.Button("Film from the camera (on / off)", AC(() => { var was = HankModPack.PhotoCam.Viewing; HankModPack.PhotoCam.ToggleView(); if (HankModPack.PhotoCam.Current != null) { photoViewKey = was ? 0 : 1; PhotoWrite("Photo/View", was ? 0f : 1f); } }));
+            menu.Button("Next camera", AC(() => { HankModPack.PhotoCam.Next(); PhotoWrite("Photo/Cam", HankModPack.PhotoCam.Index); }));
+            menu.Button("Take a photo (key P)", AC(HankModPack.PhotoCam.Shoot));
+            menu.mfh("The camera follows the rider", GB(() => HankModPack.PhotoCam.Current?.CamTrack ?? false), SB(v => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = v; PhotoWrite("Photo/Track", v ? 1f : 0f); } }), false);
+            menu.Slider("Camera turn left / right (deg)", -180f, 180f, GF(() => HankModPack.PhotoCam.Current?.HeadYaw ?? 0f), SF(v => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = false; c.HeadYaw = v; PhotoWrite("Photo/Track", 0f); PhotoWrite("Photo/Yaw", v); } }), 1f, 0);
+            menu.Slider("Camera tilt up / down (deg)", -70f, 70f, GF(() => HankModPack.PhotoCam.Current?.HeadPitch ?? 0f), SF(v => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = false; c.HeadPitch = v; PhotoWrite("Photo/Track", 0f); PhotoWrite("Photo/Pitch", v); } }), 1f, 0);
+            menu.Button("Centre the camera (straight ahead)", AC(() => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = false; c.HeadYaw = 0; c.HeadPitch = 0; } }));
+            menu.Slider("Follow speed", 0.5f, 12f, GF(() => HankModPack.PhotoCam.TrackSpeed), SF(v => { HankModPack.PhotoCam.TrackSpeed = v; HankModPack.PhotoCam.Save(); }), 0.5f, 1);
+            menu.Slider("Turn speed with the stick / arrows (deg/s)", 10f, 180f, GF(() => HankModPack.PhotoCam.PanSpeed), SF(v => { HankModPack.PhotoCam.PanSpeed = v; HankModPack.PhotoCam.Save(); }), 5f, 0);
+            menu.mfh("Flash when taking a photo", GB(() => HankModPack.PhotoCam.Flash), SB(v => { HankModPack.PhotoCam.Flash = v; HankModPack.PhotoCam.Save(); }), false);
+            menu.Accordion("Viewfinder", AC(() =>
+            {
+                menu.mfh("Viewfinder on", GB(() => HankModPack.PhotoCam.Overlay), SB(v => { HankModPack.PhotoCam.Overlay = v; HankModPack.PhotoCam.Save(); }), false);
+                menu.mfh("Corner brackets", GB(() => HankModPack.PhotoCam.Brackets), SB(v => { HankModPack.PhotoCam.Brackets = v; HankModPack.PhotoCam.Save(); }), false);
+                menu.Button("Grid: Off / Thirds / Thirds + diagonals", AC(() => { HankModPack.PhotoCam.Grid = (HankModPack.PhotoCam.Grid + 1) % 3; HankModPack.PhotoCam.Save(); }));
+                menu.mfh("Focus frame (centre)", GB(() => HankModPack.PhotoCam.Focus), SB(v => { HankModPack.PhotoCam.Focus = v; HankModPack.PhotoCam.Save(); }), false);
+                menu.mfh("Centre cross", GB(() => HankModPack.PhotoCam.Cross), SB(v => { HankModPack.PhotoCam.Cross = v; HankModPack.PhotoCam.Save(); }), false);
+                menu.Slider("Viewfinder opacity (%)", 20f, 100f, GF(() => HankModPack.PhotoCam.Opacity), SF(v => { HankModPack.PhotoCam.Opacity = v; HankModPack.PhotoCam.Save(); }), 5f, 0);
+            }), false);
+            menu.Accordion("Camera light", AC(() =>
+            {
+                HankModPack.CustomInstance? Cur() => HankModPack.PhotoCam.Current;
+                void Up(HankModPack.CustomInstance c) { try { HankModPack.CustomObjectsStore.Update(c); } catch (Exception e) { LogOnce("camlight", e); } }
+                void LS(string title, float min, float max, float step, int dec, Func<HankModPack.CustomInstance, float> get, Action<HankModPack.CustomInstance, float> set)
+                    => menu.Slider(title, min, max, GF(() => Cur() is { } c ? get(c) : 0f), SF(v => { if (Cur() is { } c) { set(c, v); Up(c); } }), step, dec);
+                menu.mfh("Light on the camera", GB(() => Cur()?.HasLight ?? false), SB(v => { if (Cur() is { } c) { c.HasLight = v; Up(c); } }), false);
+                menu.mfh("Light switched on", GB(() => Cur()?.LightOn ?? false), SB(v => { if (Cur() is { } c) { c.LightOn = v; Up(c); } }), false);
+                LS("Intensity", 0f, 500f, 0.5f, 1, c => c.I, (c, v) => c.I = v);
+                LS("Range (m)", 5f, 3000f, 5f, 0, c => c.R, (c, v) => c.R = v);
+                LS("Beam width (deg)", 3f, 170f, 1f, 0, c => c.B, (c, v) => c.B = v);
+                LS("Edge softness", 0f, 1f, 0.02f, 2, c => c.S, (c, v) => c.S = v);
+                LS("Red", 0f, 1f, 0.02f, 2, c => c.Cr, (c, v) => c.Cr = v);
+                LS("Green", 0f, 1f, 0.02f, 2, c => c.Cg, (c, v) => c.Cg = v);
+                LS("Blue", 0f, 1f, 0.02f, 2, c => c.Cb, (c, v) => c.Cb = v);
+                LS("Light forward of the camera (m)", -2f, 2f, 0.05f, 2, c => c.Lz, (c, v) => c.Lz = v);
+                LS("Light height on the camera (m)", -2f, 2f, 0.05f, 2, c => c.Ly, (c, v) => c.Ly = v);
+            }), false);
+            menu.Accordion("Information shown", AC(() =>
+            {
+                menu.mfh("Information bar", GB(() => HankModPack.PhotoCam.Info), SB(v => { HankModPack.PhotoCam.Info = v; HankModPack.PhotoCam.Save(); }), false);
+                menu.Button("Display: Photo / Video (REC and time code)", AC(() => { HankModPack.PhotoCam.Video = !HankModPack.PhotoCam.Video; HankModPack.PhotoCam.Save(); }));
+                menu.mfh("Shutter, aperture, ISO, focal length", GB(() => HankModPack.PhotoCam.Exposure), SB(v => { HankModPack.PhotoCam.Exposure = v; HankModPack.PhotoCam.Save(); }), false);
+                menu.Button("Next shutter speed", AC(() => { HankModPack.PhotoCam.ShutterI = (HankModPack.PhotoCam.ShutterI + 1) % HankModPack.PhotoCam.Shutters.Length; HankModPack.PhotoCam.Save(); }));
+                menu.Button("Next aperture", AC(() => { HankModPack.PhotoCam.ApertureI = (HankModPack.PhotoCam.ApertureI + 1) % HankModPack.PhotoCam.Apertures.Length; HankModPack.PhotoCam.Save(); }));
+                menu.Button("Next ISO", AC(() => { HankModPack.PhotoCam.IsoI = (HankModPack.PhotoCam.IsoI + 1) % HankModPack.PhotoCam.Isos.Length; HankModPack.PhotoCam.Save(); }));
+                menu.Slider("Focal length shown (mm)", 14f, 200f, GF(() => HankModPack.PhotoCam.Focal), SF(v => { HankModPack.PhotoCam.Focal = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Focal", v); }), 1f, 0);
+                menu.mfh("Battery", GB(() => HankModPack.PhotoCam.Battery), SB(v => { HankModPack.PhotoCam.Battery = v; HankModPack.PhotoCam.Save(); }), false);
+                menu.mfh("Date stamp", GB(() => HankModPack.PhotoCam.DateStamp), SB(v => { HankModPack.PhotoCam.DateStamp = v; HankModPack.PhotoCam.Save(); }), false);
+            }), false);
+        });
+
         if (fx.Count == 0) { try { DiscoverFx(); } catch (Exception e) { LogOnce("fxscan2", e); } }
         if (fx.Count == 0)
         {
@@ -4827,6 +5000,55 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 });
             }
         }
+        if (fx.Count > 0)
+            Tab("Fisheye", () =>
+            {
+                menu.Info(GS(() => $"Lens, picture format and black contour in one place. Each change is a keyframe like in the other tabs. Screen {ScreenAspect():0.00}:1."), false, null, 0f);
+                menu.Button("Format 4:3", AC(() => FisheyeFormat(4f / 3f, "4:3")));
+                menu.Button("Format 16:9", AC(() => FisheyeFormat(16f / 9f, "16:9")));
+                menu.Button("Format 21:9", AC(() => FisheyeFormat(21f / 9f, "21:9")));
+                menu.Button("Format: no bars (full screen)", AC(() => FisheyeFormat(ScreenAspect(), "full screen")));
+                void FSlider(string label, string title)
+                {
+                    if (FxBy(label) is not { } q || q.IsInt) return;
+                    menu.Slider(title, q.Min, q.Max, GF(() => Selected() is { } k && k.D.Fx.TryGetValue(q.Label, out var v) ? v : FxRead(q)), SF(v => FxSetKey(q, v)), Math.Max((q.Max - q.Min) / 200f, 0.0001f), 0);
+                }
+                void FSwitch(string label, string title)
+                {
+                    if (FxBy(label) is not { IsInt: true } q) return;
+                    menu.mfh(title, GB(() => (int)Math.Round(Selected() is { } k && k.D.Fx.TryGetValue(q.Label, out var v) ? v : FxRead(q)) != 0), SB(on => FxSetKey(q, on ? 1f : 0f)), false);
+                }
+                menu.Accordion("Lens (the game's lens effect)", AC(() =>
+                {
+                    FSlider("Lens & Focus/Distortion", "Fisheye strength (- pinch, + bulge)");
+                    FSlider("Lens & Focus/Distortion Scale", "Zoom to hide the edges (distortion scale)");
+                }), false);
+                menu.Accordion("Picture format (black bars)", AC(() =>
+                {
+                    menu.mfh("Also on the game's own effects (for the export; switch off if the exported video has them twice)", GB(() => HankModPack.PhotoCam.MirrorGame), SB(v => { HankModPack.PhotoCam.MirrorGame = v; HankModPack.PhotoCam.Save(); }), false);
+                    menu.mfh("Preview overlay of the mod (switch off if you see the effects twice)", GB(() => HankModPack.PhotoCam.PreviewOverlay), SB(v => { HankModPack.PhotoCam.PreviewOverlay = v; HankModPack.PhotoCam.Save(); }), false);
+                    menu.Slider("Side bars (each side, % of the width)", 0f, 50f, GF(() => HankModPack.PhotoCam.SideBars * 100f), SF(v => { HankModPack.PhotoCam.SideBars = v / 100f; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Side Bars", v / 100f); }), 0.5f, 1);
+                    menu.Slider("Top and bottom bars (each, % of the height)", 0f, 50f, GF(() => HankModPack.PhotoCam.TopBars * 100f), SF(v => { HankModPack.PhotoCam.TopBars = v / 100f; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Top Bars", v / 100f); }), 0.5f, 1);
+                }), false);
+                menu.Accordion("Rounded vignette (rounded frame)", AC(() =>
+                {
+                    menu.Slider("Corner roundness (%)", 0f, 100f, GF(() => HankModPack.PhotoCam.Round), SF(v => { HankModPack.PhotoCam.Round = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Round", v); }), 1f, 0);
+                    menu.Slider("Frame size: how far in it starts (% of the height)", 0f, 40f, GF(() => HankModPack.PhotoCam.Inset), SF(v => { HankModPack.PhotoCam.Inset = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Inset", v); }), 0.5f, 1);
+                    menu.Slider("Soft edge (%)", 0f, 100f, GF(() => HankModPack.PhotoCam.Soft), SF(v => { HankModPack.PhotoCam.Soft = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Soft", v); }), 1f, 0);
+                    menu.Button("Rounded vignette off", AC(() => { HankModPack.PhotoCam.Round = 0; HankModPack.PhotoCam.Inset = 0; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Round", 0f); PhotoWrite("Photo/Inset", 0f); }));
+                }), false);
+                menu.Accordion("Vignette (dark corners)", AC(() =>
+                {
+                    menu.Slider("Darkness (%)", 0f, 100f, GF(() => HankModPack.PhotoCam.Vig), SF(v => { HankModPack.PhotoCam.Vig = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Vig", v); }), 1f, 0);
+                    menu.Slider("Where it starts (% from the centre)", 0f, 100f, GF(() => HankModPack.PhotoCam.VigSize), SF(v => { HankModPack.PhotoCam.VigSize = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/VigSize", v); }), 1f, 0);
+                    menu.Slider("Softness (%)", 0f, 100f, GF(() => HankModPack.PhotoCam.VigSoft), SF(v => { HankModPack.PhotoCam.VigSoft = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/VigSoft", v); }), 1f, 0);
+                }), false);
+                menu.Accordion("Round contour (circle)", AC(() =>
+                {
+                    menu.Slider("Circle size (% of the height, 0 = off)", 0f, 160f, GF(() => HankModPack.PhotoCam.Circle), SF(v => { HankModPack.PhotoCam.Circle = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Circle", v); }), 1f, 0);
+                    menu.Slider("Soft edge (%)", 0f, 100f, GF(() => HankModPack.PhotoCam.CircleSoft), SF(v => { HankModPack.PhotoCam.CircleSoft = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/CircleSoft", v); }), 1f, 0);
+                }), false);
+            });
         if (FindMod("alpinevision") != null)
             menu.Accordion("Alpine Vision (live)", AC(() => AlpineRows(menu, AC, GF, SF, GB, SB, GS)), false);
         // Save / Load / Delete keyframes: the last rows of the panel.
@@ -4994,6 +5216,9 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         ("Lights", new Color(1f, 0.85f, 0.55f, 1f)),
         ("Keyframes settings", new Color(0.7f, 0.7f, 0.7f, 1f)),
         ("Input Visualizer", new Color(0.8f, 0.8f, 0.8f, 1f)),
+        // the position in this list is the bit of the tab in TabMask: new tabs go at the end
+        ("Fisheye", new Color(0.2f, 0.85f, 0.8f, 1f)),
+        ("Photo camera", new Color(0.95f, 0.95f, 0.95f, 1f)),
     };
 
     static int TabMask(KfData d)
@@ -5004,6 +5229,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         foreach (var label in d.Fx.Keys)
         {
             var group = GroupOfFx(label);
+            if (label is "Photo/Side Bars" or "Photo/Top Bars" or "Photo/Round" or "Photo/Inset" or "Photo/Soft" or "Photo/Vig" or "Photo/VigSize" or "Photo/VigSoft" or "Photo/Circle" or "Photo/CircleSoft" or "Lens & Focus/Distortion" or "Lens & Focus/Distortion Scale") m |= 4096;   // the Fisheye tab
             switch (group)
             {
                 case "Weather": m |= 1; break;
@@ -5015,6 +5241,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 case "POV": m |= 256; break;
                 case "Lights": case "Drone view": m |= 512; break;   // the drone view belongs to the drone's keyframes (Lights), not to Stylize
                 case "Input Visualizer": m |= 2048; break;
+                case "Photo camera": m |= 8192; break;
                 default: m |= 32; break;
             }
         }
@@ -5087,7 +5314,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         return name switch
         {
             "Weather" => F("weather", TabCol("Weather")), "Camera Shake" => F("ripple", TabCol("Camera Shake")), "Follow cam" => F("camera", new Color(1f, 0.55f, 0.75f, 1f)),
-            "POV" => F("eye", TabCol("POV")), "Lights" => F("bulb", BulbColors[0].C), "Drone" => F("drone", new Color(0.6f, 0.8f, 1f, 1f)), "Input Visualizer" => F("pad", new Color(0.8f, 0.8f, 0.8f, 1f)),
+            "POV" => F("eye", TabCol("POV")), "Lights" => F("bulb", BulbColors[0].C), "Drone" => F("drone", new Color(0.6f, 0.8f, 1f, 1f)), "Input Visualizer" => F("pad", new Color(0.8f, 0.8f, 0.8f, 1f)), "Photo camera" => F("camera", TabCol("Photo camera")),
             _ => tc.Tab == null ? "" : F("dot", tc.C),
         };
     }
@@ -5120,6 +5347,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         }
         if (d.Fx.Keys.Any(l => GroupOfFx(l) == "Follow cam")) r.Add(new("Follow cam", "Follow cam", "", "camera", new Color(1f, 0.55f, 0.75f, 1f), l => GroupOfFx(l) == "Follow cam"));
         if (d.Fx.Keys.Any(l => GroupOfFx(l) == "Input Visualizer")) r.Add(new("Input Visualizer", "Input Visualizer", "", "pad", new Color(0.85f, 0.9f, 1f, 1f), l => GroupOfFx(l) == "Input Visualizer"));
+        if (d.Fx.Keys.Any(l => GroupOfFx(l) == "Photo camera")) r.Add(new("Photo camera", "Photo camera", "", "camera", TabCol("Photo camera"), l => GroupOfFx(l) == "Photo camera"));
         if (d.Fx.TryGetValue("Cam/DroneOn", out var droneOn) && droneOn > 0.5f) r.Add(new("Drone view", "Lights", "Drone Light", "drone", BulbColors[3].C, l => l == "Cam/DroneOn"));
         if (d.Fx.Keys.Any(l => GroupOfFx(l) == "POV")) r.Add(new("POV", "POV", "", "eye", TabCol("POV"), l => GroupOfFx(l) == "POV"));
         foreach (var bc in BulbColors.Where(b => b.Name != "Free Light"))
@@ -5418,9 +5646,15 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 return r;
             });
             sections.Add(("Weather", weather, null));
-            var lightRows = SubList(LampNames.Append("Free Light").ToArray(), tn =>
+            var lightRows = SubList(LampNames.Append("Free Light").Append("Object Lights").ToArray(), tn =>
             {
                 var r = new List<WRow>();
+                if (tn == "Object Lights")
+                {   // only the lights of the custom objects placed in the map (not the camera's light, not the game's lights)
+                    var on = !HankModPack.CustomObjectsStore.LightsOff;
+                    r.Add(new("Custom object lights", on ? "ON" : "OFF", -1f, on, (d, m) => HankModPack.CustomObjectsStore.LightsOff = d <= 0, null, () => HankModPack.CustomObjectsStore.LightsOff = !HankModPack.CustomObjectsStore.LightsOff));
+                    return r;
+                }
                 if (tn == "Free Light") return FreeRows(Sl);
                 if (tn == "Cam Lamp")
                 {
@@ -5549,6 +5783,98 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             pov.Add(Tg("Fisheye", "pov_fisheye"));
             sections.Add(("POV", pov, null));
         }
+        {   // the photo camera (Camera Tripod): the same options as its tab in the F3 menu
+            var pc = HankModPack.PhotoCam.Current;
+            WRow Btn(string l, string v, Action a) => new(l, v, -1f, false, null, null, a);
+            WRow Sw(string l, bool on, Action<bool> set) => new(l, on ? "ON" : "OFF", -1f, on, (d, m) => set(d > 0), null, () => set(!on));
+            var rows = new List<WRow>
+            {
+                Btn(HankModPack.PhotoCam.Viewing ? "Film from the camera: ON" : "Film from the camera: OFF", "", () => { var was = HankModPack.PhotoCam.Viewing; HankModPack.PhotoCam.ToggleView(); if (HankModPack.PhotoCam.Current != null) { photoViewKey = was ? 0 : 1; PhotoWrite("Photo/View", was ? 0f : 1f); } }),
+                Btn("Next camera", "", () => { HankModPack.PhotoCam.Next(); PhotoWrite("Photo/Cam", HankModPack.PhotoCam.Index); }),
+                Btn("Place another camera in front of the view", "", () => { HankModPack.PhotoCam.PlaceNew(); }),
+                Btn("Take a photo (key P)", "", HankModPack.PhotoCam.Shoot),
+                Sw("The camera follows the rider", pc?.CamTrack ?? false, v => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = v; PhotoWrite("Photo/Track", v ? 1f : 0f); } }),
+                Sl("Camera turn left / right (deg)", pc?.HeadYaw ?? 0f, -180f, 180f, 1f, 0, false, v => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = false; c.HeadYaw = v; PhotoWrite("Photo/Track", 0f); PhotoWrite("Photo/Yaw", v); } }),
+                Sl("Camera tilt up / down (deg)", pc?.HeadPitch ?? 0f, -70f, 70f, 1f, 0, false, v => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = false; c.HeadPitch = v; PhotoWrite("Photo/Track", 0f); PhotoWrite("Photo/Pitch", v); } }),
+                Btn("Centre the camera (straight ahead)", "", () => { if (HankModPack.PhotoCam.Current is { } c) { c.CamTrack = false; c.HeadYaw = 0; c.HeadPitch = 0; } }),
+                Sl("Follow speed", HankModPack.PhotoCam.TrackSpeed, 0.5f, 12f, 0.5f, 1, false, v => { HankModPack.PhotoCam.TrackSpeed = v; HankModPack.PhotoCam.Save(); }),
+                Sl("Turn speed (deg/s)", HankModPack.PhotoCam.PanSpeed, 10f, 180f, 5f, 0, false, v => { HankModPack.PhotoCam.PanSpeed = v; HankModPack.PhotoCam.Save(); }),
+                Sw("Flash when taking a photo", HankModPack.PhotoCam.Flash, v => { HankModPack.PhotoCam.Flash = v; HankModPack.PhotoCam.Save(); }),
+                Sw("Viewfinder on", HankModPack.PhotoCam.Overlay, v => { HankModPack.PhotoCam.Overlay = v; HankModPack.PhotoCam.Save(); }),
+                Sw("Corner brackets", HankModPack.PhotoCam.Brackets, v => { HankModPack.PhotoCam.Brackets = v; HankModPack.PhotoCam.Save(); }),
+                Btn("Grid", new[] { "Off", "Thirds", "Thirds + diagonals" }[Math.Clamp(HankModPack.PhotoCam.Grid, 0, 2)], () => { HankModPack.PhotoCam.Grid = (HankModPack.PhotoCam.Grid + 1) % 3; HankModPack.PhotoCam.Save(); }),
+                Sw("Focus frame (centre)", HankModPack.PhotoCam.Focus, v => { HankModPack.PhotoCam.Focus = v; HankModPack.PhotoCam.Save(); }),
+                Sw("Centre cross", HankModPack.PhotoCam.Cross, v => { HankModPack.PhotoCam.Cross = v; HankModPack.PhotoCam.Save(); }),
+                Sl("Viewfinder opacity (%)", HankModPack.PhotoCam.Opacity, 20f, 100f, 5f, 0, false, v => { HankModPack.PhotoCam.Opacity = v; HankModPack.PhotoCam.Save(); }),
+                Sw("Information bar", HankModPack.PhotoCam.Info, v => { HankModPack.PhotoCam.Info = v; HankModPack.PhotoCam.Save(); }),
+                Btn("Display", HankModPack.PhotoCam.Video ? "Video (REC)" : "Photo", () => { HankModPack.PhotoCam.Video = !HankModPack.PhotoCam.Video; HankModPack.PhotoCam.Save(); }),
+                Sw("Shutter, aperture, ISO, focal", HankModPack.PhotoCam.Exposure, v => { HankModPack.PhotoCam.Exposure = v; HankModPack.PhotoCam.Save(); }),
+                Btn("Next shutter speed", "", () => { HankModPack.PhotoCam.ShutterI = (HankModPack.PhotoCam.ShutterI + 1) % HankModPack.PhotoCam.Shutters.Length; HankModPack.PhotoCam.Save(); }),
+                Btn("Next aperture", "", () => { HankModPack.PhotoCam.ApertureI = (HankModPack.PhotoCam.ApertureI + 1) % HankModPack.PhotoCam.Apertures.Length; HankModPack.PhotoCam.Save(); }),
+                Btn("Next ISO", "", () => { HankModPack.PhotoCam.IsoI = (HankModPack.PhotoCam.IsoI + 1) % HankModPack.PhotoCam.Isos.Length; HankModPack.PhotoCam.Save(); }),
+                Sl("Focal length shown (mm)", HankModPack.PhotoCam.Focal, 14f, 200f, 1f, 0, false, v => { HankModPack.PhotoCam.Focal = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Focal", v); }),
+                Sw("Battery", HankModPack.PhotoCam.Battery, v => { HankModPack.PhotoCam.Battery = v; HankModPack.PhotoCam.Save(); }),
+                Sw("Date stamp", HankModPack.PhotoCam.DateStamp, v => { HankModPack.PhotoCam.DateStamp = v; HankModPack.PhotoCam.Save(); }),
+            };
+            if (pc != null)
+            {
+                void UpP() { try { HankModPack.CustomObjectsStore.Update(pc); } catch (Exception e) { LogOnce("campos", e); } }
+                rows.Add(Sl("Position X (m)", pc.Pos.X, pc.Pos.X - 100f, pc.Pos.X + 100f, 0.1f, 1, false, v => { pc.Pos = new Vector3(v, pc.Pos.Y, pc.Pos.Z); UpP(); PhotoWrite("Photo/X", v); }));
+                rows.Add(Sl("Height Y (m)", pc.Pos.Y, pc.Pos.Y - 50f, pc.Pos.Y + 50f, 0.1f, 1, false, v => { pc.Pos = new Vector3(pc.Pos.X, v, pc.Pos.Z); UpP(); PhotoWrite("Photo/Y", v); }));
+                rows.Add(Sl("Position Z (m)", pc.Pos.Z, pc.Pos.Z - 100f, pc.Pos.Z + 100f, 0.1f, 1, false, v => { pc.Pos = new Vector3(pc.Pos.X, pc.Pos.Y, v); UpP(); PhotoWrite("Photo/Z", v); }));
+                rows.Add(Sl("Tripod turn (deg)", pc.Yaw, -180f, 360f, 1f, 0, false, v => { pc.Yaw = v; UpP(); PhotoWrite("Photo/Body", v); }));
+                rows.Add(Sl("Size", pc.Scale, 0.2f, 6f, 0.05f, 2, false, v => { pc.Scale = v; UpP(); }));
+                rows.Add(Btn("Remove this camera", "", () => HankModPack.CustomObjectsStore.Remove(pc)));
+            }
+            if (pc != null)
+            {
+                void Up() { try { HankModPack.CustomObjectsStore.Update(pc); } catch (Exception e) { LogOnce("camlight", e); } }
+                rows.Add(Sw("Light on the camera", pc.HasLight, v => { pc.HasLight = v; Up(); }));
+                if (pc.HasLight)
+                {
+                    rows.Add(Sw("Light switched on", pc.LightOn, v => { pc.LightOn = v; Up(); }));
+                    rows.Add(Sl("Light intensity", pc.I, 0f, 500f, 0.5f, 1, false, v => { pc.I = v; Up(); }));
+                    rows.Add(Sl("Light range (m)", pc.R, 5f, 3000f, 5f, 0, false, v => { pc.R = v; Up(); }));
+                    rows.Add(Sl("Light beam width (deg)", pc.B, 3f, 170f, 1f, 0, false, v => { pc.B = v; Up(); }));
+                    rows.Add(Sl("Light edge softness", pc.S, 0f, 1f, 0.02f, 2, false, v => { pc.S = v; Up(); }));
+                    rows.Add(Sl("Light red", pc.Cr, 0f, 1f, 0.02f, 2, false, v => { pc.Cr = v; Up(); }));
+                    rows.Add(Sl("Light green", pc.Cg, 0f, 1f, 0.02f, 2, false, v => { pc.Cg = v; Up(); }));
+                    rows.Add(Sl("Light blue", pc.Cb, 0f, 1f, 0.02f, 2, false, v => { pc.Cb = v; Up(); }));
+                    rows.Add(Sl("Light forward (m)", pc.Lz, -2f, 2f, 0.05f, 2, false, v => { pc.Lz = v; Up(); }));
+                    rows.Add(Sl("Light height (m)", pc.Ly, -2f, 2f, 0.05f, 2, false, v => { pc.Ly = v; Up(); }));
+                }
+            }
+            sections.Add(("Photo camera", rows, null));
+        }
+        if (fx.Count > 0)
+        {   // Fisheye: lens, picture format and black contour
+            var rows = new List<WRow>();
+            rows.Add(new("Format 4:3", "", -1f, false, null, null, () => FisheyeFormat(4f / 3f, "4:3")));
+            rows.Add(new("Format 16:9", "", -1f, false, null, null, () => FisheyeFormat(16f / 9f, "16:9")));
+            rows.Add(new("Format 21:9", "", -1f, false, null, null, () => FisheyeFormat(21f / 9f, "21:9")));
+            rows.Add(new("Format: no bars", "", -1f, false, null, null, () => FisheyeFormat(ScreenAspect(), "full screen")));
+            void FS(string label, string title)
+            {
+                if (FxBy(label) is not { } q) return;
+                float v; try { v = Selected() is { } k && k.D.Fx.TryGetValue(q.Label, out var kv) ? kv : FxRead(q); } catch { return; }
+                if (q.IsInt) { var on = (int)Math.Round(v) != 0; rows.Add(new(title, on ? "ON" : "OFF", -1f, on, (d, m) => FxSetKey(q, d > 0 ? 1f : 0f), null, () => FxSetKey(q, on ? 0f : 1f))); }
+                else rows.Add(Sl(title, v, q.Min, q.Max, Math.Max((q.Max - q.Min) / 100f, 0.0001f), 2, false, nv => FxSetKey(q, nv), () => FxSetKey(q, q.Default)));
+            }
+            FS("Lens & Focus/Distortion", "Fisheye strength"); FS("Lens & Focus/Distortion Scale", "Distortion scale (zoom)");
+            rows.Add(new("Also on the game's own effects (export)", HankModPack.PhotoCam.MirrorGame ? "ON" : "OFF", -1f, HankModPack.PhotoCam.MirrorGame, (d, m) => { HankModPack.PhotoCam.MirrorGame = d > 0; HankModPack.PhotoCam.Save(); }, null, () => { HankModPack.PhotoCam.MirrorGame = !HankModPack.PhotoCam.MirrorGame; HankModPack.PhotoCam.Save(); }));
+            rows.Add(new("Preview overlay of the mod", HankModPack.PhotoCam.PreviewOverlay ? "ON" : "OFF", -1f, HankModPack.PhotoCam.PreviewOverlay, (d, m) => { HankModPack.PhotoCam.PreviewOverlay = d > 0; HankModPack.PhotoCam.Save(); }, null, () => { HankModPack.PhotoCam.PreviewOverlay = !HankModPack.PhotoCam.PreviewOverlay; HankModPack.PhotoCam.Save(); }));
+            rows.Add(Sl("Side bars (% each side)", HankModPack.PhotoCam.SideBars * 100f, 0f, 50f, 0.5f, 1, false, v => { HankModPack.PhotoCam.SideBars = v / 100f; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Side Bars", v / 100f); }, () => { HankModPack.PhotoCam.SideBars = 0; PhotoWrite("Photo/Side Bars", 0f); }));
+            rows.Add(Sl("Top / bottom bars (% each)", HankModPack.PhotoCam.TopBars * 100f, 0f, 50f, 0.5f, 1, false, v => { HankModPack.PhotoCam.TopBars = v / 100f; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Top Bars", v / 100f); }, () => { HankModPack.PhotoCam.TopBars = 0; PhotoWrite("Photo/Top Bars", 0f); }));
+            rows.Add(Sl("Rounded frame: corners (%)", HankModPack.PhotoCam.Round, 0f, 100f, 1f, 0, false, v => { HankModPack.PhotoCam.Round = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Round", v); }, () => { HankModPack.PhotoCam.Round = 0; PhotoWrite("Photo/Round", 0f); }));
+            rows.Add(Sl("Rounded frame: size in (%)", HankModPack.PhotoCam.Inset, 0f, 40f, 0.5f, 1, false, v => { HankModPack.PhotoCam.Inset = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Inset", v); }, () => { HankModPack.PhotoCam.Inset = 0; PhotoWrite("Photo/Inset", 0f); }));
+            rows.Add(Sl("Rounded frame: soft edge (%)", HankModPack.PhotoCam.Soft, 0f, 100f, 1f, 0, false, v => { HankModPack.PhotoCam.Soft = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Soft", v); }, () => { HankModPack.PhotoCam.Soft = 0; PhotoWrite("Photo/Soft", 0f); }));
+            rows.Add(Sl("Vignette: darkness (%)", HankModPack.PhotoCam.Vig, 0f, 100f, 1f, 0, false, v => { HankModPack.PhotoCam.Vig = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Vig", v); }, () => { HankModPack.PhotoCam.Vig = 0; PhotoWrite("Photo/Vig", 0f); }));
+            rows.Add(Sl("Vignette: starts at (%)", HankModPack.PhotoCam.VigSize, 0f, 100f, 1f, 0, false, v => { HankModPack.PhotoCam.VigSize = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/VigSize", v); }));
+            rows.Add(Sl("Vignette: softness (%)", HankModPack.PhotoCam.VigSoft, 0f, 100f, 1f, 0, false, v => { HankModPack.PhotoCam.VigSoft = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/VigSoft", v); }));
+            rows.Add(Sl("Round contour: size (%)", HankModPack.PhotoCam.Circle, 0f, 160f, 1f, 0, false, v => { HankModPack.PhotoCam.Circle = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Circle", v); }, () => { HankModPack.PhotoCam.Circle = 0; PhotoWrite("Photo/Circle", 0f); }));
+            rows.Add(Sl("Round contour: soft edge (%)", HankModPack.PhotoCam.CircleSoft, 0f, 100f, 1f, 0, false, v => { HankModPack.PhotoCam.CircleSoft = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/CircleSoft", v); }));
+            sections.Add(("Fisheye", rows, null));
+        }
         foreach (var g in new[] { "Lens & Focus", "Exposure & Tone", "Color", "Blur", "Stylize" })
         {
             var rows = new List<WRow>();
@@ -5622,6 +5948,26 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             if (rows.Count > 0) sections.Add(("Alpine Vision", rows, null));
         }
 
+        // Camera Shake first, then Fisheye, then the cameras together: Drone, Follow cam, POV, Photo camera.
+        {
+            void MoveBefore(string title, string before)
+            {
+                var i = sections.FindIndex(x => x.Title == title); if (i < 0) return;
+                var it = sections[i]; sections.RemoveAt(i);
+                var j = sections.FindIndex(x => x.Title == before); sections.Insert(j >= 0 ? j : Math.Min(i, sections.Count), it);
+            }
+            void MoveAfter(string title, string after)
+            {
+                var i = sections.FindIndex(x => x.Title == title); if (i < 0) return;
+                var it = sections[i]; sections.RemoveAt(i);
+                var j = sections.FindIndex(x => x.Title == after); sections.Insert(j >= 0 ? j + 1 : Math.Min(i, sections.Count), it);
+            }
+            MoveBefore("Camera Shake", "Drone");
+            MoveAfter("Fisheye", "Camera Shake");
+            MoveAfter("Follow cam", "Drone");
+            MoveAfter("POV", "Follow cam");
+            MoveAfter("Photo camera", "POV");
+        }
         // The keyframe presets tab is always the last one.
         { var ki = sections.FindIndex(x => x.Title == "Keyframes settings"); if (ki >= 0 && ki != sections.Count - 1) { var it = sections[ki]; sections.RemoveAt(ki); sections.Add(it); } }
         sections.Add(("Delete keyframe", new List<WRow> { new("Delete the effects keyframe at the playhead", "", -1f, false, null, null, () => DeleteHere()) }, null));
