@@ -11,6 +11,8 @@ internal static class PackFiles
 {
     internal static string Dir => System.IO.Path.Combine(Bootstrap.ModsDir, "Hank Mod Pack");
     static readonly object gate = new();
+    /// <summary>How the pack writes its .json files. The resolver is needed: without it, a list of plain values (the favourite commands) could not be written at all.</summary>
+    internal static readonly System.Text.Json.JsonSerializerOptions Json = new() { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
     static HashSet<string>? done;
 
     /// <summary>The path of a pack file; a copy left in the old place is moved (or deleted when the new place has one already).</summary>
@@ -126,5 +128,32 @@ internal static class PackFiles
     internal static void MarkDone(string marker)
     {
         lock (gate) { if (Load().Add(marker)) Save(); }
+    }
+}
+
+/// <summary>The files carried inside the DLL. The ones that shrink well (models, fonts, the importer page) are stored gzipped, see HankModPack.csproj; they are read here as if they were not.</summary>
+internal static class Res
+{
+    static readonly System.Reflection.Assembly asm = typeof(Res).Assembly;
+    /// <summary>The content of a file of the DLL, or null when there is none with this name.</summary>
+    internal static MemoryStream? Open(string name)
+    {
+        using var gz = asm.GetManifestResourceStream(name + ".gz");
+        using var raw = gz is null ? asm.GetManifestResourceStream(name) : null;
+        if (gz is null && raw is null) return null;
+        var ms = new MemoryStream();
+        if (gz is null) raw!.CopyTo(ms);
+        else using (var un = new System.IO.Compression.GZipStream(gz, System.IO.Compression.CompressionMode.Decompress)) un.CopyTo(ms);
+        ms.Position = 0;
+        return ms;
+    }
+    internal static byte[]? Bytes(string name) { using var ms = Open(name); return ms?.ToArray(); }
+    /// <summary>The real size of a file of the DLL without reading it (-1: not there).</summary>
+    internal static long Length(string name)
+    {
+        using (var gz = asm.GetManifestResourceStream(name + ".gz"))
+            if (gz is not null) { gz.Position = gz.Length - 4; Span<byte> b = stackalloc byte[4]; gz.ReadExactly(b); return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b); }   // the last 4 bytes of a gzip file
+        using var raw = asm.GetManifestResourceStream(name);
+        return raw?.Length ?? -1;
     }
 }

@@ -18,7 +18,7 @@ public sealed unsafe partial class LookAroundMod
     bool setsOpen, setsInit, setsMuted;
     SetsStep setsStep;
     int setsIdx, setsSel, setsTop, setsLast;
-    bool setsUse, setsDownFree;
+    bool setsUse;
     HashSet<string> setsDownPrev = new();
     HashSet<Key> setsKeysPrev = new();
     string setsMsg = "", setsName = "";
@@ -59,7 +59,7 @@ public sealed unsafe partial class LookAroundMod
         overlay.Hide();
         Stop("shortcuts");
         needRelease = true;
-        setsOpen = true; setsInit = false; setsUse = use; setsDownFree = false; setsStep = SetsStep.Use; setsIdx = 0; setsSel = 0; holdName = null; setsTop = 0; setsMsg = "";
+        setsOpen = true; setsInit = false; setsUse = use; setsStep = SetsStep.Use; setsIdx = 0; setsSel = 0; holdName = null; setsTop = 0; setsMsg = "";
         try { mute.Mute(); setsMuted = true; } catch (Exception e) { Once("sets-mute", e); }
     }
 

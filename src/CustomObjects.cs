@@ -6,7 +6,7 @@ using Jibbers.Sdk.Interop;
 namespace HankModPack;
 
 /// <summary>
-/// Custom objects: every sub folder of "Hank Mod Pack/Custom Objects" is a category, every .obj in it an object (with the .png of the same name as its texture
+/// Custom objects: every sub folder of "Hank Mod Pack/Custom Objects" is a category, every .obj in it an object (with the .png or .jpg of the same name as its texture
 /// and an optional .json with a light: {"light":{"x":0,"y":0.5,"z":0.1,"type":"Spot","pitch":0,"intensity":4,"range":60,"beam":100,"color":"#FFF2D0"}}).
 /// Objects are placed from the Custom objects window of the quick menu (Settings), resized, moved, turned and lit there.
 /// </summary>
@@ -52,12 +52,15 @@ internal static unsafe class CustomObjectsStore
         if (inited) return; inited = true;
         Jibbers.Sdk.Game.Event.ChangeScene.Subscribe(_ => MainThread.Run(DisposeAll));
     }
-    static void Log(string m) => log?.Invoke("custom objects: " + m);
+    static void Log(string m) { if (log is { } l) l("custom objects: " + m); else Jibbers.Sdk.Log.Info("hank_mod_pack", "custom objects: " + m); }   // the files are installed before the window gives its log
     internal static void LogPublic(string m) => log?.Invoke(m);
 
     // ---------------------------------------------------------------- Folders
+    static bool starterDone;
     internal static void EnsureStarter()
     {
+        if (starterDone && Directory.Exists(Dir)) return;   // once a session (the object window asked for it, with the whole zip opened again, every 2 seconds)
+        starterDone = true;
         try
         {
             Directory.CreateDirectory(Dir);
@@ -66,7 +69,7 @@ internal static unsafe class CustomObjectsStore
                 "Custom objects\r\n\r\nOne folder per object. Put the objects in group folders (Custom Objects\\Light\\Lantern\\Lantern.obj, Custom Objects\\Props\\..., Custom Objects\\Wood\\...): the object dropper lists them by the name of the group folder (LB / RB changes folder); objects not in a group are in \"Other\". Make as many group folders as you like. Example for an object called Lantern:\r\n\r\n" +
                 "  Custom Objects\\Lantern\\Lantern.obj           the model (the origin is the point the object stands on / turns around, with UV coordinates). Whatever its units, its largest side is brought to 1.5 m so every object comes in at about the same size; Lantern.json with {\"size\": 3} gives one object another size (0 = keep the model's own size).\r\n" +
                 "  Custom Objects\\Lantern\\Lantern_base.png      its colour texture (Lantern.png works too). Optional.\r\n\r\n" +
-                "PBR maps (all optional, any of them, PNG, next to the .obj). As soon as one is there the object is lit by the scene (it reacts to the lights and the sun) instead of being flat:\r\n" +
+                "PBR maps (all optional, any of them, .png or .jpg, next to the .obj). As soon as one is there the object is lit by the scene (it reacts to the lights and the sun) instead of being flat:\r\n" +
                 "  Lantern_normal.png      normal map. If it comes from DirectX (Substance's default), call it Lantern_normal_dx.png and the green channel is flipped for Unity.\r\n" +
                 "  Lantern_roughness.png   roughness (white = rough, black = shiny)\r\n" +
                 "  Lantern_metallic.png    metallic (white = metal)\r\n" +
@@ -229,18 +232,6 @@ internal static unsafe class CustomObjectsStore
                 { using var es = fe.Open(); using var of = File.Create(fo); es.CopyTo(of); Log("object dropper: Fancy bench replaced by its light model"); }
             }
             catch (Exception e) { Log("object dropper: Fancy bench: " + e.Message); }
-            // the Flatrail came with 4096 px maps (20 MB for one): reduced to 1024 / 1536 px like the others
-            try
-            {
-                var fn = System.IO.Path.Combine(ObjDir("Flatrail"), "Flatrail_normal.png");
-                if (File.Exists(fn) && new FileInfo(fn).Length > 5_000_000)
-                {
-                    foreach (var e in zip.Entries.Where(e => e.FullName.StartsWith("Flatrail/") && e.Length > 0 && e.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)))
-                    { using var es = e.Open(); using var of = File.Create(System.IO.Path.Combine(ObjDir("Flatrail"), e.Name)); es.CopyTo(of); }
-                    Log("object dropper: Flatrail maps replaced by lighter ones");
-                }
-            }
-            catch (Exception e) { Log("object dropper: Flatrail: " + e.Message); }
             // no object starts with a collider of its own any more: the type is chosen in the collision window, on any object
             try
             {
@@ -253,15 +244,17 @@ internal static unsafe class CustomObjectsStore
             {
                 if (!PackFiles.Done("co_rails_refresh_1"))
                 {
-                    foreach (var e in zip.Entries.Where(e => e.Length > 0 && (e.FullName.StartsWith("Pvc Pipe/") || e.FullName.EndsWith("_roughness.png") && (e.FullName.StartsWith("Concrete Pipe/") || e.FullName.StartsWith("Steelbeam/")))))
+                    foreach (var e in zip.Entries.Where(e => e.Length > 0 && (e.FullName.StartsWith("Pvc Pipe/") || e.FullName.EndsWith("_roughness.jpg") && (e.FullName.StartsWith("Concrete Pipe/") || e.FullName.StartsWith("Steelbeam/")))))
                     {
                         var fol = ObjDir(e.FullName.Split('/')[0]); if (!Directory.Exists(fol)) continue;
-                        using var es = e.Open(); using var of = File.Create(System.IO.Path.Combine(fol, System.IO.Path.GetFileName(e.FullName))); es.CopyTo(of);
+                        var to = System.IO.Path.Combine(fol, System.IO.Path.GetFileName(e.FullName)); Extract(e, to);
+                        if (to.EndsWith(".jpg")) File.Delete(System.IO.Path.ChangeExtension(to, ".png"));
                     }
                     PackFiles.MarkDone("co_rails_refresh_1"); Log("object dropper: rail pipes refreshed");
                 }
             }
             catch (Exception e) { Log("object dropper: rail pipes: " + e.Message); }
+            ReplacePngs(zip);
             if (todo.Count == 0) return;
             foreach (var g in todo)
             {
@@ -269,7 +262,7 @@ internal static unsafe class CustomObjectsStore
                 if (!Directory.Exists(folder))
                 {
                     Directory.CreateDirectory(folder);
-                    foreach (var e in g) { using var es = e.Open(); using var of = File.Create(System.IO.Path.Combine(folder, System.IO.Path.GetFileName(e.FullName))); es.CopyTo(of); }
+                    foreach (var e in g) Extract(e, System.IO.Path.Combine(folder, System.IO.Path.GetFileName(e.FullName)));
                     Log($"object dropper: {g.Key} installed");
                 }
                 done.Add(g.Key);
@@ -277,6 +270,59 @@ internal static unsafe class CustomObjectsStore
             foreach (var dn in done) PackFiles.MarkDone("co_installed:" + dn);
         }
         catch (Exception e) { Log("object dropper objects: " + e.Message); }
+    }
+    /// <summary>Writes a file of the objects' zip; under a temporary name first, so a stopped copy never leaves half a file.</summary>
+    static void Extract(System.IO.Compression.ZipArchiveEntry e, string path)
+    {
+        var tmp = path + ".tmp";
+        using (var es = e.Open()) using (var of = File.Create(tmp)) es.CopyTo(of);
+        File.Move(tmp, path, true);
+    }
+    /// <summary>
+    /// The pictures of the built-in objects are high quality .jpg now (three times lighter): the .png an earlier version installed are replaced, once. Only the exact files the mod shipped
+    /// (their size and checksum are listed in the zip): a picture the player changed stays, and nothing comes back into a folder he emptied.
+    /// </summary>
+    static void ReplacePngs(System.IO.Compression.ZipArchive zip)
+    {
+        try
+        {
+            if (PackFiles.Done("co_jpg_1") || zip.GetEntry("replaced_png.txt") is not { } list) return;
+            var known = new Dictionary<string, HashSet<(long, uint)>>();
+            using (var rd = new StreamReader(list.Open()))
+                while (rd.ReadLine() is { } line)
+                    if (line.Split('|') is { Length: 3 } c)
+                    {
+                        if (!known.TryGetValue(c[0], out var set)) known[c[0]] = set = new();
+                        set.Add((long.Parse(c[1], CultureInfo.InvariantCulture), uint.Parse(c[2], CultureInfo.InvariantCulture)));
+                    }
+            int replaced = 0, kept = 0, failed = 0; long saved = 0;
+            foreach (var (name, versions) in known)
+            {
+                try
+                {
+                    var png = System.IO.Path.Combine(ObjDir(name.Split('/')[0]), name.Split('/')[1]); var info = new FileInfo(png);
+                    var now = zip.GetEntry(System.IO.Path.ChangeExtension(name, ".jpg")) ?? zip.GetEntry(name);   // a few stay .png (transparent, or lighter that way)
+                    if (!info.Exists || now is null) continue;
+                    if (!versions.Any(v => v.Item1 == info.Length)) { kept++; continue; }
+                    var crc = Crc32(File.ReadAllBytes(png)); if (!versions.Contains((info.Length, crc))) { kept++; continue; }
+                    if (now.Name.EndsWith(".png") && now.Crc32 == crc) continue;
+                    var to = System.IO.Path.Combine(info.DirectoryName!, now.Name); var before = info.Length;
+                    Extract(now, to); if (to != png) File.Delete(png);
+                    saved += before - now.Length; replaced++;
+                }
+                catch (Exception e) { failed++; Log($"object dropper: {name}: could not be replaced by its .jpg: {e.Message}"); }
+            }
+            if (failed == 0) PackFiles.MarkDone("co_jpg_1");   // a file in use: tried again at the next start
+            Log($"object dropper: {replaced} pictures replaced by lighter ones ({saved / 1048576.0:0.0} MB freed), {kept} changed by the player and left as they are");
+        }
+        catch (Exception e) { Log("object dropper: jpg: " + e.Message); }
+    }
+    static uint Crc32(byte[] data)
+    {
+        Span<uint> table = stackalloc uint[256];
+        for (uint i = 0; i < 256; i++) { var c = i; for (var k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; table[(int)i] = c; }
+        var crc = 0xFFFFFFFFu; foreach (var b in data) crc = table[(int)((crc ^ b) & 0xFF)] ^ (crc >> 8);
+        return ~crc;
     }
     /// <summary>Every object: one folder each ("Custom Objects/Lantern/Lantern.obj"); a folder deeper down is found too. Name -> the .obj file.</summary>
     static readonly Dictionary<string, string> catOf = new(StringComparer.OrdinalIgnoreCase);
@@ -333,12 +379,9 @@ internal static unsafe class CustomObjectsStore
             return catOf.Where(kv => string.Equals(kv.Value, cat, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Prepend(Winch.Name).ToList();
         return catOf.Where(kv => string.Equals(kv.Value, cat, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
     }
-    static List<string> ObjectsList() => Index().Keys.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Prepend(Winch.Name).ToList();   // the tow rope is always the first
 
     // ---------------------------------------------------------------- Meshes
     sealed class Loaded { public byte[]? ColBytes; public (int, int, byte[]?)? ColPx; public Queue<Action>? Todo; public string Key = ""; public int Collision; public List<float[]>? ColBoxes; public float TopY = 0.5f; public nint Mesh, Tex, Normal, Mrs, Ao, Height; public float Smooth = 0.3f; public DateTime Stamp; public JsonObject? Light; }
-    /// <summary>The largest side of every custom object, in metres (a .json with {"size": 3} gives one object its own; 0 keeps the model's own size).</summary>
-    internal static double FitSize = 1.5;
     static readonly Dictionary<string, Loaded> cache = new();
 
     static Loaded? Load(string cat, string name)
@@ -351,7 +394,7 @@ internal static unsafe class CustomObjectsStore
             var stamp = File.GetLastWriteTimeUtc(objPath);
             if (cache.TryGetValue(key, out var c) && c.Stamp == stamp && c.Mesh != 0 && !Unity.IsNull(c.Mesh)) return c;
             // the file is usually already read and parsed by a background thread (Prefetch), so the frame does not stall on it
-            (Vector3[] P, Vector3[]? N, Vector2[]? U, int[] I) parsedObj;
+            ObjData parsedObj;
             if (prefetched.TryRemove(key, out var pt) && pt.Stamp == stamp) { try { parsedObj = pt.Task.Result; } catch { parsedObj = ParseObj(File.ReadAllLines(objPath)); } }
             else parsedObj = ParseObj(File.ReadAllLines(objPath));
             var (P, N, U, I) = parsedObj;
@@ -374,7 +417,7 @@ internal static unsafe class CustomObjectsStore
             SetArr(mesh, "set_triangles", Il2Cpp.RequireClass("mscorlib.dll", "System.Int32"), I);
             if (N == null) Unity.Call(mesh, "RecalculateNormals");
             Unity.Call(mesh, "RecalculateBounds");
-            var l = new Loaded { Mesh = mesh, Stamp = stamp, TopY = P.Max(q => q.Y) };
+            var l = new Loaded { Mesh = Pin.Scene(mesh), Stamp = stamp, TopY = P.Max(q => q.Y) };
             l.Key = key;
             LoadMaps(l, dir, stem);   // the colour now, the PBR maps one per frame afterwards (Pump)
             var js = System.IO.Path.Combine(dir, stem + ".json"); if (!File.Exists(js)) js = Directory.GetFiles(dir, "*.json").FirstOrDefault(f => !f.EndsWith(".collision.json", StringComparison.OrdinalIgnoreCase)) ?? js;
@@ -399,11 +442,15 @@ internal static unsafe class CustomObjectsStore
 
     static bool HasMaps(Loaded l) => l.Normal != 0 || l.Mrs != 0 || l.Ao != 0 || l.Height != 0;
 
-    /// <summary>Finds the base colour and the PBR maps next to the .obj: Name.png (colour), Name_normal / _roughness / _metallic / _ao / _height .png (other spellings work too).</summary>
+    /// <summary>The pictures next to a model. A .png comes before a .jpg of the same map: it is the one a player put there himself.</summary>
+    static string[] Pictures(string dir) => new[] { ".png", ".jpg", ".jpeg" }.SelectMany(x => Directory.GetFiles(dir, "*" + x).Where(f => f.EndsWith(x, StringComparison.OrdinalIgnoreCase))).ToArray();
+
+    /// <summary>Finds the base colour and the PBR maps next to the .obj: Name.png or Name.jpg (colour), Name_normal / _roughness / _metallic / _ao / _height (other spellings work too).</summary>
     static void LoadMaps(Loaded l, string dir, string stem)
     {
+        var pics = Pictures(dir);
         string? col = null, nrm = null, rgh = null, met = null, ao = null, hgt = null; var maps = new HashSet<string>();
-        foreach (var f in Directory.GetFiles(dir, "*.png"))
+        foreach (var f in pics)
         {
             var n = System.IO.Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
             var rest = n.StartsWith(stem.ToLowerInvariant()) ? n.Substring(stem.Length) : n;
@@ -415,36 +462,36 @@ internal static unsafe class CustomObjectsStore
             else if (Has("ao", "occlusion", "ambientocclusion", "ambient_occlusion")) { ao ??= f; maps.Add(f); }
             else if (Has("height", "displacement", "disp", "bump", "parallax")) { hgt ??= f; maps.Add(f); }
         }
-        var main = System.IO.Path.Combine(dir, stem + ".png");
+        var main = pics.FirstOrDefault(f => string.Equals(System.IO.Path.GetFileNameWithoutExtension(f), stem, StringComparison.OrdinalIgnoreCase));
         // the colour: Name_base / _basecolor / _base_color (Substance: Mesh_Base_Color) / _albedo / _color / _diffuse, with any prefix
         var colKeys = new[] { "base_color", "basecolor", "base color", "base-color", "base", "albedo", "diffuse", "color", "colour" };
         string? baseTex = null;
         foreach (var pass in new[] { 0, 1 })
             foreach (var k in colKeys)
             {
-                baseTex ??= Directory.GetFiles(dir, "*.png").FirstOrDefault(f => !maps.Contains(f) && System.IO.Path.GetFileNameWithoutExtension(f).ToLowerInvariant() is var b
+                baseTex ??= pics.FirstOrDefault(f => !maps.Contains(f) && System.IO.Path.GetFileNameWithoutExtension(f).ToLowerInvariant() is var b
                     && (pass == 0 ? b == stem.ToLowerInvariant() + "_" + k || b == k : b.EndsWith("_" + k) || b.EndsWith("-" + k) || b.EndsWith(" " + k)));
             }
         if (baseTex != null) col = baseTex;
-        else if (File.Exists(main) && !maps.Contains(main)) col = main;
-        else col = Directory.GetFiles(dir, "*.png").FirstOrDefault(f => !maps.Contains(f) && System.IO.Path.GetFileNameWithoutExtension(f).ToLowerInvariant().StartsWith(stem.ToLowerInvariant())) ?? Directory.GetFiles(dir, "*.png").FirstOrDefault(f => !maps.Contains(f));
-        if (col != null) { l.ColBytes = File.ReadAllBytes(col); l.Tex = LoadPng(l.ColBytes); }
+        else if (main != null && !maps.Contains(main)) col = main;
+        else col = pics.FirstOrDefault(f => !maps.Contains(f) && System.IO.Path.GetFileNameWithoutExtension(f).ToLowerInvariant().StartsWith(stem.ToLowerInvariant())) ?? pics.FirstOrDefault(f => !maps.Contains(f));
+        if (col != null) { l.ColBytes = File.ReadAllBytes(col); l.Tex = Pin.Scene(LoadPng(l.ColBytes)); }
         // The other maps are decoded one step per frame (Pump): a frame of 80 ms or more makes the game's performance guard pause the mod.
         var todo = l.Todo = new Queue<Action>();
-        if (nrm != null) todo.Enqueue(() => { var (w, h, px) = Pixels(File.ReadAllBytes(nrm)); if (px != null) { var dx = System.IO.Path.GetFileNameWithoutExtension(nrm).ToLowerInvariant().Contains("dx"); for (int i = 0; i < px.Length; i += 4) { if (dx) px[i + 1] = (byte)(255 - px[i + 1]); px[i + 3] = 255; } l.Normal = MakeLinear(w, h, px); } });
-        if (ao != null) todo.Enqueue(() => { var (w, h, px) = Pixels(File.ReadAllBytes(ao)); if (px != null) l.Ao = MakeLinear(w, h, px); });
-        if (hgt != null) todo.Enqueue(() => { var (w, h, px) = Pixels(File.ReadAllBytes(hgt)); if (px != null) l.Height = MakeLinear(w, h, px); });
+        if (nrm != null) todo.Enqueue(() => { var (w, h, px) = Pixels(File.ReadAllBytes(nrm)); if (px != null) { var dx = System.IO.Path.GetFileNameWithoutExtension(nrm).ToLowerInvariant().Contains("dx"); for (int i = 0; i < px.Length; i += 4) { if (dx) px[i + 1] = (byte)(255 - px[i + 1]); px[i + 3] = 255; } l.Normal = Pin.Scene(MakeLinear(w, h, px)); } });
+        if (ao != null) todo.Enqueue(() => { var (w, h, px) = Pixels(File.ReadAllBytes(ao)); if (px != null) l.Ao = Pin.Scene(MakeLinear(w, h, px)); });
+        if (hgt != null) todo.Enqueue(() => { var (w, h, px) = Pixels(File.ReadAllBytes(hgt)); if (px != null) l.Height = Pin.Scene(MakeLinear(w, h, px)); });
         if (met != null || rgh != null)
         {
             (int, int, byte[]?) mp = (0, 0, null), rp = (0, 0, null);
             if (met != null) todo.Enqueue(() => mp = Pixels(File.ReadAllBytes(met)));
             if (rgh != null) todo.Enqueue(() => rp = Pixels(File.ReadAllBytes(rgh)));
-            todo.Enqueue(() => l.Mrs = MakeMrsFrom(l, mp, rp));
+            todo.Enqueue(() => l.Mrs = Pin.Scene(MakeMrsFrom(l, mp, rp)));
         }
     }
 
     // ---- staged loading: background parse, maps one per frame, a slow warm-up of the whole list
-    sealed record Prefetched(DateTime Stamp, System.Threading.Tasks.Task<(Vector3[] P, Vector3[]? N, Vector2[]? U, int[] I)> Task);
+    sealed record Prefetched(DateTime Stamp, System.Threading.Tasks.Task<ObjData> Task);
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Prefetched> prefetched = new();
     static bool warmStarted; static readonly Queue<string> warmQueue = new(); static float warmNext;
     /// <summary>Starts reading and parsing every model on a background thread (the list is open: one of them is going to be picked), then warms them up one by one.</summary>
@@ -563,8 +610,8 @@ internal static unsafe class CustomObjectsStore
     internal static nint PbrMaterial(byte[] col, byte[]? nrm, byte[]? met, byte[]? rgh)
     {
         var l = new Loaded { Tex = LoadPng(col) };
-        if (nrm != null) { var (w, h, px) = Pixels(nrm); if (px != null) { for (int i = 3; i < px.Length; i += 4) px[i] = 255; l.Normal = MakeLinear(w, h, px); } }
-        if (met != null || rgh != null) l.Mrs = MakeMrs(l, met, rgh);
+        if (nrm != null) { var (w, h, px) = Pixels(nrm); if (px != null) { for (int i = 3; i < px.Length; i += 4) px[i] = 255; l.Normal = Pin.Scene(MakeLinear(w, h, px)); } }
+        if (met != null || rgh != null) l.Mrs = Pin.Scene(MakeMrs(l, met, rgh));
         return LitMaterial(l, true);
     }
 
@@ -604,19 +651,19 @@ internal static unsafe class CustomObjectsStore
         return tex;
     }
 
-    internal static nint MeshFromFile(string objPath) => MeshFromLines(File.ReadAllLines(objPath));
-    /// <summary>A mesh from the lines of an .obj (a file, or one embedded in the mod).</summary>
+    internal static nint MeshFromFile(string objPath) => MeshFrom(ParseObj(File.ReadAllLines(objPath)));
     /// <summary>The box around a model read from its text (centre x/y/z, size x/y/z), without touching the engine.</summary>
-    internal static float[]? BoxOfLines(string[] lines)
+    internal static float[]? BoxOf(ObjData data)
     {
-        var (P, _, _, _) = ParseObj(lines); if (P.Length == 0) return null;
+        var P = data.P; if (P.Length == 0) return null;
         float x0 = float.MaxValue, y0 = float.MaxValue, z0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, z1 = float.MinValue;
         foreach (var q in P) { x0 = Math.Min(x0, q.X); x1 = Math.Max(x1, q.X); y0 = Math.Min(y0, q.Y); y1 = Math.Max(y1, q.Y); z0 = Math.Min(z0, q.Z); z1 = Math.Max(z1, q.Z); }
         return new[] { (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0 };
     }
-    internal static nint MeshFromLines(string[] lines)
+    /// <summary>A mesh made from a model's arrays.</summary>
+    internal static nint MeshFrom(ObjData data)
     {
-        var (P, N, U, I) = ParseObj(lines);
+        var (P, N, U, I) = data;
         if (P.Length == 0) return 0;
         var mk = Unity.Class("UnityEngine.Mesh"); var mesh = mk.New(); mk.Method(".ctor", 0).Invoke(mesh);
         if (P.Length > 65000) { var f32 = 1; Unity.Call(mesh, "set_indexFormat", (nint)(&f32)); }
@@ -636,8 +683,9 @@ internal static unsafe class CustomObjectsStore
         Unity.Call(mesh, setter, arr);
     }
 
+    internal sealed record ObjData(Vector3[] P, Vector3[]? N, Vector2[]? U, int[] I);
     /// <summary>A Wavefront .obj (v, vt, vn, f with any face size) turned into Unity arrays: X mirrored and the winding flipped (OBJ is right-handed).</summary>
-    static (Vector3[] P, Vector3[]? N, Vector2[]? U, int[] I) ParseObj(string[] lines)
+    internal static ObjData ParseObj(string[] lines)
     {
         var v = new List<Vector3>(); var vt = new List<Vector2>(); var vn = new List<Vector3>();
         var P = new List<Vector3>(); var N = new List<Vector3>(); var U = new List<Vector2>(); var I = new List<int>();
@@ -673,7 +721,7 @@ internal static unsafe class CustomObjectsStore
                     break;
             }
         }
-        return (P.ToArray(), anyN ? N.ToArray() : null, anyU ? U.ToArray() : null, I.ToArray());
+        return new ObjData(P.ToArray(), anyN ? N.ToArray() : null, anyU ? U.ToArray() : null, I.ToArray());
     }
 
     // ---------------------------------------------------------------- Camera and ground
@@ -819,19 +867,6 @@ internal static unsafe class CustomObjectsStore
         if (Carrying != null) Cancel();
         carryLift = 0; Carrying = Place(cat, name); carryStart = Unity.Time; carryT = Unity.Time; if (Carrying != null) Active = true;
     }
-    /// <summary>An object that follows a game object (the placer's preview, then the placed object): position, turn and size come from the game's transform.</summary>
-    internal static bool SyncProxy(CustomInstance i)
-    {
-        if (i.Target == 0 || Unity.IsNull(i.Target)) return false;
-        try
-        {
-            var tr = i.Target;
-            i.Pos = Unity.Call<Vector3>(tr, "get_position"); i.Rot = Unity.Call<Quaternion>(tr, "get_rotation"); i.UseRot = true;
-            i.Scale = Math.Max(0.001f, Unity.Call<Vector3>(tr, "get_lossyScale").X);
-            i.Hidden = false; Update(i); return true;
-        }
-        catch { return false; }
-    }
     static bool movingCopy; static CustomInstance? moving; static (Vector3 Pos, float Yaw, float Pitch, float Roll) moveOrig;
     /// <summary>Picks a placed object up again to move it: its light (and every setting) goes with it, at the same place on the object.</summary>
     internal static void MoveSel(CustomInstance o, bool isCopy = false)
@@ -859,7 +894,6 @@ internal static unsafe class CustomObjectsStore
         try { PlacerBanner.Show($"Dropping {c.Name}   ({n} dropped)", $"Yaw {c.Yaw:0}°    Pitch {c.Pitch:0}°    Roll {c.Roll:0}°    Height {carryLift:0.00} m    Scale {c.Scale:0.00}x"); } catch (Exception e) { Log("banner: " + e.Message); }
     }
     internal static void BannerHide() => PlacerBanner.Hide();
-    internal static string HandText => Carrying == null ? "" : $"In hand: {Carrying.Name}   Yaw {Carrying.Yaw:0}  Pitch {Carrying.Pitch:0}  Roll {Carrying.Roll:0}  Height {carryLift:0.00} m  Scale {Carrying.Scale:0.00}x";
     /// <summary>
     /// Every frame while something is in hand, with the placer's own controls: it sits where the camera aims; Cross places it (and the same object stays in hand);
     /// hold L2 + left stick = yaw (left / right) and height (up / down); D-pad = pitch (up / down) and roll (left / right); hold L2 + D-pad up / down = scale; Square = done.
@@ -945,7 +979,6 @@ internal static unsafe class CustomObjectsStore
     static bool carryMouse, rtHeld;
     // ---- the free camera used while an object is in hand (the player does not move, the camera flies)
     static bool fcOn; static Vector3 fcPos; static float fcYaw, fcPitch;
-    internal static bool FreeCamOn => fcOn;
     static void FreeMove(bool l2, float lx, float ly, float rx, float ry, PadButton btn, float dt)
     {
         if (!fcOn)
@@ -976,9 +1009,9 @@ internal static unsafe class CustomObjectsStore
         {
             var f = Unity.GetComponent(follow, k);
             if (f == 0) { var c = Unity.GetComponentsInChildren(follow, k, true); if (c.Length > 0) f = c[0]; }
-            if (f != 0) { fcCam = f; return f; }
+            if (f != 0) { fcCam = Pin.Scene(f); return f; }
         }
-        var main = Unity.CallStatic(k, "get_main"); if (main != 0 && !Unity.IsNull(main)) fcCam = main;
+        var main = Unity.CallStatic(k, "get_main"); if (main != 0 && !Unity.IsNull(main)) fcCam = Pin.Scene(main);
         return fcCam;
     }
     internal static void FreeFrame(nint follow)
@@ -1023,7 +1056,7 @@ internal static unsafe class CustomObjectsStore
             var typeName = i.ColType switch { 1 => "object", 2 => "rail", 3 => "box", _ => "none" };
             if (i.ColType == 0 && !File.Exists(path)) return;
             var boxes = new JsonArray(i.ColBoxes.Select(b => (JsonNode?)new JsonArray(b.Select(f => (JsonNode?)JsonValue.Create((float)Math.Round(f, 4))).ToArray())).ToArray());
-            var text = new JsonObject { ["type"] = typeName, ["boxes"] = boxes }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            var text = new JsonObject { ["type"] = typeName, ["boxes"] = boxes }.ToJsonString(global::HankModPack.PackFiles.Json);
             if (savedCol.TryGetValue(i.Name, out var old) && old == text) return;
             File.WriteAllText(path, text); savedCol[i.Name] = text;
             if (cache.TryGetValue(i.Name, out var l)) { l.Collision = i.ColType; l.ColBoxes = i.ColBoxes.Select(b => (float[])b.Clone()).ToList(); }
@@ -1083,7 +1116,7 @@ internal static unsafe class CustomObjectsStore
         try
         {
             var hl = Load("", CamHeadName); if (hl == null) { Log("camera: the head model was not found"); return; }
-            inst.Head = OwnedGameObject.Create("Hank.CamHead " + inst.Id); inst.HeadTr = inst.Head.Transform;
+            inst.Head = OwnedGameObject.Create("Hank.CamHead " + inst.Id); inst.HeadTr = Pin.Scene(inst.Head.Transform);
             var mf = inst.Head.AddComponent("UnityEngine.MeshFilter"); Unity.Call(mf, "set_sharedMesh", hl.Mesh);
             var rend = inst.Head.AddComponent("UnityEngine.MeshRenderer"); ApplyMaterial(inst, l, rend);
             var no = (byte)0; Unity.Call(inst.HeadTr, "SetParent", inst.Root!.Transform, (nint)(&no));
@@ -1213,7 +1246,7 @@ internal static unsafe class CustomObjectsStore
         k.Method("SetPixels32", 1).Invoke(tex, arr); Unity.Call(tex, "Apply");
         UnityProperties.Set(tex, "set_wrapMode", 0); UnityProperties.Set(tex, "set_filterMode", 1);
         Log($"hue shift {step} deg: {w}x{h} texture made for {l.Key}");
-        return hueTex[key] = tex;
+        return hueTex[key] = Pin.Scene(tex);
     }
 
     /// <summary>Every frame: an object whose hue shift was changed gets its new colours once the slider rests for a moment.</summary>
@@ -1280,7 +1313,7 @@ internal static unsafe class CustomObjectsStore
             if (i.DroneId != 0) { try { global::TimelineFx.TimelineFxMod.DroneObjPlace(i.DroneId, pos, rot); } catch { } }
             var vis = (byte)(i.Visible && !i.Hidden ? 1 : 0); Unity.Call(i.Root.Target, "SetActive", (nint)(&vis));
             if (!i.HasLight) { if (i.LightGo != null) { try { i.LightGo.Dispose(); } catch { } i.LightGo = null; i.LightComp = 0; } DropShape(i); return; }
-            if (i.LightGo == null || Unity.IsNull(i.LightGo.Target)) { i.LightGo = OwnedGameObject.Create("Hank.CustomLight " + i.Id); i.LightComp = i.LightGo.AddComponent("UnityEngine.Light"); i.LensApplied = -1; }
+            if (i.LightGo == null || Unity.IsNull(i.LightGo.Target)) { i.LightGo = OwnedGameObject.Create("Hank.CustomLight " + i.Id); i.LightComp = Pin.Scene(i.LightGo.AddComponent("UnityEngine.Light")); i.LensApplied = -1; }
             var lp = pos + Rotate(rot, new Vector3(i.Lx * i.Scale * i.Sx, i.Ly * i.Scale * i.Sy, i.Lz * i.Scale * i.Sz)); var lr = Mul(rot, Mul(Euler(0, i.LYaw, 0), Euler(i.LPitch, 0, 0)));
             if (CamLightPose(i, out var clp, out var clr)) { lp = clp; lr = clr; }   // the camera's light sits on the camera head and turns with it
             Unity.Call(i.LightGo.Transform, "set_position", (nint)(&lp)); Unity.Call(i.LightGo.Transform, "set_rotation", (nint)(&lr));
@@ -1324,7 +1357,7 @@ internal static unsafe class CustomObjectsStore
             {
                 DropShape(i);
                 i.ShapeGo = OwnedGameObject.Create("Hank.LightShape " + i.Id);
-                i.ShapeTr = Winch.PrimShape(i.ShapeGo.Transform, i.Shape == 1 ? 0 : 3, out i.ShapeRend);
+                i.ShapeTr = Pin.Scene(Winch.PrimShape(i.ShapeGo.Transform, i.Shape == 1 ? 0 : 3, out i.ShapeRend)); Pin.Scene(i.ShapeRend);
                 i.ShapeBuilt = i.Shape; i.ShapeCol = -1;
             }
             // lit = the light's own colour, brightened; off = dark
@@ -1365,6 +1398,7 @@ internal static unsafe class CustomObjectsStore
             var en = (byte)(i.LightOn && (!LightsOff || i.Name == CamName) && (clk * i.Bk) % 1f < Math.Clamp(i.Bd, 1f, 99f) / 100f ? 1 : 0);
             Unity.Call(i.LightComp, "set_enabled", (nint)(&en));
         }
+        Dbg.End();   // this part runs outside the Free Look's own step: without this the watchdog believed the game was stuck here while no camera was moving (loading, menus)
     }
     internal static void Remove(CustomInstance i)
     {
@@ -1376,7 +1410,7 @@ internal static unsafe class CustomObjectsStore
         Placed.Remove(i); if (Sel == i) Sel = Placed.Count > 0 ? Placed[^1] : null;
     }
     // ---------------------------------------------------------------- Saved layouts: "Hank Mod Pack/Custom Layouts/<map>/<name>.json"
-    static string LayoutDir(string map) { if (System.Text.RegularExpressions.Regex.IsMatch(map ?? "", @"^Clip_\d{4}-\d\d-\d\d")) map = "Replay clips";   /* a replay clip is named by its date: every clip would get its own folder */ var m = string.Concat(map.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)).Trim(); return System.IO.Path.Combine(PackFiles.Dir, "Custom Layouts", m.Length == 0 ? "Unknown map" : m); }
+    static string LayoutDir(string? map) { map ??= ""; if (System.Text.RegularExpressions.Regex.IsMatch(map, @"^Clip_\d{4}-\d\d-\d\d")) map = "Replay clips";   /* a replay clip is named by its date: every clip would get its own folder */ var m = string.Concat(map.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)).Trim(); return System.IO.Path.Combine(PackFiles.Dir, "Custom Layouts", m.Length == 0 ? "Unknown map" : m); }
     static string LayoutRoot => System.IO.Path.Combine(PackFiles.Dir, "Custom Layouts");
     /// <summary>The file of a layout: "Name" is in the folder of the map, "Map/Name" (a layout of another map, or saved while the map name was not known) in that map's folder.</summary>
     static string LayoutFile(string map, string name)
@@ -1416,7 +1450,7 @@ internal static unsafe class CustomObjectsStore
                 ["r"] = o.Cr, ["g"] = o.Cg, ["b"] = o.Cb, ["shadows"] = o.Shadows, ["lx"] = o.Lx, ["ly"] = o.Ly, ["lz"] = o.Lz, ["lpitch"] = o.LPitch, ["lyaw"] = o.LYaw, ["lens"] = o.Lens, ["bk"] = o.Bk, ["bd"] = o.Bd, ["col"] = o.ColType, ["colboxes"] = new JsonArray(o.ColBoxes.Select(b => (JsonNode?)new JsonArray(b.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray())).ToArray()), ["winch"] = o.W != null, ["hue"] = o.Hue, ["wax"] = o.RopeAt.X, ["way"] = o.RopeAt.Y, ["waz"] = o.RopeAt.Z, ["wspeed"] = o.W?.Speed ?? 0f, ["wpull"] = o.W?.Pull ?? 0f, ["wlen"] = o.W?.Len ?? 0f, ["wgrab"] = o.W?.Grab ?? 0f, ["wwait"] = o.W?.Wait ?? 2f, ["whand"] = o.W?.Hand ?? 2,
             });
         var file = LayoutFile(map, name); Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, new JsonObject { ["objects"] = arr }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(file, new JsonObject { ["objects"] = arr }.ToJsonString(global::HankModPack.PackFiles.Json));
         Log($"layout '{name}' saved for {map}: {arr.Count} objects");
         return arr.Count;
     }
@@ -1467,7 +1501,7 @@ internal static unsafe class CustomObjectsStore
         Log($"layout '{name}' loaded: {n} objects");
         return n;
     }
-    internal static void DisposeAll() { ObjectCollision.ProbeReset(); Active = false; fcOn = false; Carrying = null; foreach (var i in Placed.ToList()) Remove(i); cache.Clear(); ObjectCollision.SceneReset(); Winch.SceneReset(); }
+    internal static void DisposeAll() { ObjectCollision.ProbeReset(); Active = false; fcOn = false; Carrying = null; foreach (var i in Placed.ToList()) Remove(i); cache.Clear(); hueTex.Clear(); fcCam = 0; ObjectCollision.SceneReset(); Winch.SceneReset(); PhotoCam.SceneReset(); Pin.ReleaseScene(); }
 
     // ---------------------------------------------------------------- Quaternion helpers (Unity order: Z, then X, then Y)
     internal static Quaternion Mul(Quaternion a, Quaternion b) => new(

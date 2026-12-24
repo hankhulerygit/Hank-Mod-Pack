@@ -89,5 +89,4 @@ internal static class Stats
 
     static bool Connected() { for (var s = 0; s < 4; s++) if (Gamepad.Read(s).Connected) return true; return false; }
     static PadButton Buttons() { for (var s = 0; s < 4; s++) { var p = Gamepad.Read(s); if (p.Connected) return p.Buttons; } return 0; }
-    static float Trigger(bool right) { for (var s = 0; s < 4; s++) { var p = Gamepad.Read(s); if (p.Connected) return right ? p.RightTrigger : p.LeftTrigger; } return 0; }
 }

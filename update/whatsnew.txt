@@ -1,6 +1,8 @@
-Hank Mod Pack 2.2
+Hank Mod Pack 2.3
 - New Camera Tripod object (Tools folder) and Photo camera tab in the replay editor: film from the camera with a viewfinder, keyframed views and a shutter.
 - New Fisheye tab: 4:3 / 16:9 / 21:9 bars, vignette, round frame, exported with the video.
 - Custom lights: visible body, several lights per object, on / off from the quick menu (key L) and from the replay Lights tab.
 - Winch replay fixes, Quick Actions /join and /train.
 - Free Look: fixed the quick menu freeze.
+- POV: hair, beard and eyes are now hidden too.
+- Smoother replay with many keyframes, download twice as light (object textures in JPEG), favourite commands are now saved.

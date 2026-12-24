@@ -113,7 +113,6 @@ public sealed unsafe partial class LookAroundMod : PackPart
 
     // ---------------------------------------------------------------- State
 
-    bool inReplay => HankModPack.CameraOwnership.InReplay;
     readonly bool[] connected = new bool[4];
     int frameNumber;
     nint lastSelf;
@@ -126,7 +125,6 @@ public sealed unsafe partial class LookAroundMod : PackPart
     long pressStart;
     float lookYaw, lookPitch;
     float rear;              // 0..1 : how far the camera has swung round to the rear view
-    float lastPadYaw, lastPadPitch;
 
     static LookAroundMod? instance;
     internal static bool IsLooking => instance is { Enabled: true, phase: Phase.Looking };
@@ -217,7 +215,7 @@ public sealed unsafe partial class LookAroundMod : PackPart
             if (custOpen) CloseCustom();
             if (phase != Phase.Idle) Stop("off");
             else if (rearMuted) { try { mute.Restore(); } catch { } rearMuted = false; }
-        if (footMuted) { try { mute.Restore(); } catch { } footMuted = false; }
+            if (footMuted) { try { mute.Restore(); } catch { } footMuted = false; }
             upMute.Restore();
             rear = 0;
             return;
@@ -428,9 +426,6 @@ public sealed unsafe partial class LookAroundMod : PackPart
 
     // Rear view feedback: the camera is steered until its real place around the rider (not the game's angle number) is where we want it.
     bool armed;
-    float phiStart, rearOff, prevErr;
-    int yawSign = 1, hist;
-    float prevPhi, prevYawW, prevPrevYawW, corr;
 
     /// <summary>
     /// The rear view pose, blended by <see cref="rear"/> from the given start: the camera goes round to the FRONT of the rider (the direction his body faces)
@@ -597,22 +592,6 @@ public sealed unsafe partial class LookAroundMod : PackPart
     readonly JoinSpawn.RewiredMute upMute = new();
     long upSince; bool upDone;
 
-    void ApplyRear(nint tr, float d)
-    {
-        var pos = Unity.Call<Vector3>(tr, "get_position");
-        var rot = Unity.Call<Quaternion>(tr, "get_rotation");
-        var f = Rotate(rot, new Vector3(0, 0, 1));
-        var pivot = new Vector3(pos.X + f.X * d, pos.Y + f.Y * d, pos.Z + f.Z * d);
-        var a = rear * MathF.PI;
-        var c = MathF.Cos(a); var s = MathF.Sin(a);
-        Vector3 Turn(Vector3 v) => new(v.X * c + v.Z * s, v.Y, -v.X * s + v.Z * c);
-        var off = Turn(new Vector3(pos.X - pivot.X, pos.Y - pivot.Y, pos.Z - pivot.Z));
-        var np = new Vector3(pivot.X + off.X, pivot.Y + off.Y, pivot.Z + off.Z);
-        var q = LookRotation(Turn(f), new Vector3(0, 1, 0));
-        Unity.Call(tr, "set_position", (nint)(&np));
-        Unity.Call(tr, "set_rotation", (nint)(&q));
-    }
-
     IEnumerable<nint> RearCameras()
     {
         var k = Unity.Class("UnityEngine.Camera");
@@ -626,34 +605,6 @@ public sealed unsafe partial class LookAroundMod : PackPart
         if (main != 0 && !Unity.IsNull(main)) yield return main;
     }
 
-    static Vector3 Rotate(Quaternion q, Vector3 v)
-    {
-        var u = new Vector3(q.X, q.Y, q.Z);
-        var d = u.X * v.X + u.Y * v.Y + u.Z * v.Z;
-        var uu = u.X * u.X + u.Y * u.Y + u.Z * u.Z;
-        var cr = new Vector3(u.Y * v.Z - u.Z * v.Y, u.Z * v.X - u.X * v.Z, u.X * v.Y - u.Y * v.X);
-        var k1 = 2 * d; var k2 = q.W * q.W - uu; var k3 = 2 * q.W;
-        return new Vector3(u.X * k1 + v.X * k2 + cr.X * k3, u.Y * k1 + v.Y * k2 + cr.Y * k3, u.Z * k1 + v.Z * k2 + cr.Z * k3);
-    }
-
-    static Vector3 Norm(Vector3 v, Vector3 fallback)
-    {
-        var m = MathF.Sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z);
-        return m < 1e-5f ? fallback : new Vector3(v.X / m, v.Y / m, v.Z / m);
-    }
-
-    static Quaternion LookRotation(Vector3 forward, Vector3 up)
-    {
-        var z = Norm(forward, new Vector3(0, 0, 1));
-        var x = Norm(new Vector3(up.Y * z.Z - up.Z * z.Y, up.Z * z.X - up.X * z.Z, up.X * z.Y - up.Y * z.X), new Vector3(1, 0, 0));
-        var y = new Vector3(z.Y * x.Z - z.Z * x.Y, z.Z * x.X - z.X * x.Z, z.X * x.Y - z.Y * x.X);
-        float m00 = x.X, m01 = y.X, m02 = z.X, m10 = x.Y, m11 = y.Y, m12 = z.Y, m20 = x.Z, m21 = y.Z, m22 = z.Z;
-        var tr = m00 + m11 + m22;
-        if (tr > 0) { var s = MathF.Sqrt(tr + 1) * 2; return new((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25f * s); }
-        if (m00 > m11 && m00 > m22) { var s = MathF.Sqrt(1 + m00 - m11 - m22) * 2; return new(0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s); }
-        if (m11 > m22) { var s = MathF.Sqrt(1 + m11 - m00 - m22) * 2; return new((m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s); }
-        { var s = MathF.Sqrt(1 + m22 - m00 - m11) * 2; return new((m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s); }
-    }
 }
 
 

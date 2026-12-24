@@ -92,7 +92,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     readonly List<FxKey> keys = new();                      // the effect keyframes of the clip
     (int Frame, KfData D)[] ordered = Array.Empty<(int, KfData)>();
     string clipKey = "";
-    bool dirty; float nextSave;
 
     // ---- state (main thread) ----
     bool inReplay => HankModPack.CameraOwnership.InReplay;
@@ -142,13 +141,12 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             _ => { hitRecorder++; UndoShake(); },
             _ => { ApplyShake("recorder"); InjectMenus(); TimelineStrip(); FxWindow(); }, order: 20);
         ChangeScene.Subscribe(_ => { ResetAll(); GameDroneDrop(); });
-        try { clickDetour = Jibbers.Interop.Game.Button.OnPointerClick_Method.Detour<ClickFn>(ButtonClick); clickDetour.Enable(); }
-        catch (Exception e) { Log("TLFX: the 'Clear Effects Keyframes' button click is not intercepted: " + e.Message); }
         // Menus we add our rows to: the Camera Effects menu, and the game's "Keyframe #N" panels.
         Hooks.Before(RawFormMenu.mey_Method.Method, (self, arg0) =>
         {
             try
             {
+                HankModPack.Pin.Keep(self);
                 menuTitle[self] = arg0 == 0 ? "" : Il2Cpp.ReadString(arg0);
                 if (inReplay) Log("TLFX: replay menu opened: '" + menuTitle[self] + "'");
                 if (!menuTitle[self].StartsWith("Keyframe", StringComparison.OrdinalIgnoreCase) && envOpts.Count == 0) envScanAt = Unity.Time + 1.5f;
@@ -163,44 +161,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             try { menuTitle.Remove(self); injected.Remove(self); menuTouched[self] = Unity.Time; } catch { }
             original();
         });
-    }
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void ClickFn(nint self, nint eventData, nint methodInfo);
-    Detour<ClickFn>? clickDetour;
-    void ButtonClick(nint self, nint eventData, nint methodInfo)
-    {
-        if (clearClones.Contains(self)) { try { DeleteAllFxKeyframes(); } catch (Exception e) { LogOnce("clearfx", e); } return; }   // our own button: it must not clear the game's keyframes
-        clickDetour!.Original(self, eventData, methodInfo);
-    }
-
-    // ---- "Clear Effects Keyframes" under the game's "Clear Keyframes" button (replay menu): a copy of that button with its own action.
-    readonly HashSet<nint> clearClones = new(); readonly Dictionary<nint, nint> clearOrig = new(); float nextClearScan;
-    unsafe void EnsureClearFxButton()
-    {
-        if (!inReplay || !Enabled || Unity.Time < nextClearScan) return;
-        nextClearScan = Unity.Time + 0.5f;
-        foreach (var k in clearOrig.Keys.ToList()) if (Unity.IsNull(k) || Unity.IsNull(clearOrig[k])) { clearClones.Remove(clearOrig[k]); clearOrig.Remove(k); }
-        foreach (var b in Jibbers.Interop.Game.Button.Live())
-        {
-            if (clearClones.Contains(b.Ptr) || clearOrig.ContainsKey(b.Ptr)) continue;
-            string text;
-            try { var tmp = b.bdvi; if (tmp == 0) continue; text = Il2Cpp.ReadString(Unity.Call(tmp, "get_text")) ?? ""; } catch { continue; }
-            if (text.IndexOf("clear keyframes", StringComparison.OrdinalIgnoreCase) < 0 || text.IndexOf("effect", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-            try
-            {
-                var clone = Unity.Instantiate(b.Ptr);
-                if (clone == 0) continue;
-                var tr = Unity.Transform(b.Ptr); var par = Unity.Call(tr, "get_parent"); var ctr = Unity.Transform(clone);
-                var no = (byte)0; Unity.Call(ctr, "SetParent", par, (nint)(&no));
-                var one = new Vector3(1, 1, 1); Unity.Call(ctr, "set_localScale", (nint)(&one));
-                var idx = Unity.Call<int>(tr, "GetSiblingIndex") + 1; Unity.Call(ctr, "SetSiblingIndex", (nint)(&idx));
-                var ctmp = new Jibbers.Interop.Game.Button(clone).bdvi;
-                if (ctmp != 0) Unity.Call(ctmp, "set_text", Il2Cpp.String("Clear Effects Keyframes"));
-                clearClones.Add(clone); clearOrig[b.Ptr] = clone;
-                Log("TLFX: 'Clear Effects Keyframes' button added under the game's 'Clear Keyframes'");
-            }
-            catch (Exception e) { LogOnce("clearbtn", e); clearOrig[b.Ptr] = 0; }
-        }
     }
 
     protected override void OnDeactivated() => ResetAll();
@@ -229,7 +189,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         try { UndoShake(); } catch { }
         Cleanup(() => fxView?.Hide(), () => fxHint?.Hide(), () => fxMute?.Restore());
         fxHintOn = false; fxWinSig = ""; fxMuted = false;
-        dirty = false;
         try { RestoreFx(); } catch (Exception e) { LogOnce("restorefx", e); }
         try { RestoreAlp(); } catch (Exception e) { LogOnce("restorealp", e); }
         try { ClearStrip(); } catch { }
@@ -448,7 +407,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     // State of the Save / Load / Delete rows of the keyframe panel.
     string saveWhat = "Both", saveName = "";
     List<string> kfList = new(); float kfListAt;
-    int loadIndex, deleteIndex;
 
     string DefaultPresetName() => $"{MapName()} {DateTime.Now:yyyy-MM-dd HH-mm}";
 
@@ -474,7 +432,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             }
             var dir = MapFolder(map);
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, name + ".json"), JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(Path.Combine(dir, name + ".json"), JsonSerializer.Serialize(data, global::HankModPack.PackFiles.Json));
             Log($"TLFX: saved '{name}' for map '{map}' ({string.Join(", ", saved)}) in {dir}");
             Log($"TLFX: save detail: clip length {total} frames; FX keyframes at [{string.Join(", ", keys.Select(o => (int)o.Frame))}]; game keyframes at [{string.Join(", ", GameKeyframes().Select(g => (int)g.bdme))}]; stored positions [{string.Join(", ", (data.Effects ?? new()).Select(e => e.Frame))}] / [{string.Join(", ", (data.Game ?? new()).Select(g => g.Frame))}]");
         }
@@ -546,7 +504,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 keys.Clear();
                 foreach (var p in data.Effects)
                     keys.Add(new FxKey { Frame = (int)Math.Round(p.Frame / 10000.0 * total), D = new KfData { Tod = p.Tod, TodVal = p.TodVal, ShakeOn = p.ShakeOn || p.Shake > 0, Shake = p.Shake, Hz = p.Hz, RotPct = p.RotPct, PosPct = p.PosPct, RollPct = p.RollPct, Smoothness = p.Smoothness, Fx = p.Fx ?? new() } });
-                SyncKeyframes(); dirty = true; previewTod = -1; previewShake = null;
+                SyncKeyframes(); previewTod = -1; previewShake = null;
                 done.Add($"{keys.Count} FX keyframes");
             }
             if (!effectsOnly && data.Game is not null)
@@ -613,7 +571,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         {
             var list = keys.Select(o => new Saved { Frame = o.Frame, ShakeOn = o.D.ShakeOn, Tod = o.D.Tod, TodVal = o.D.TodVal, Shake = o.D.Shake, Hz = o.D.Hz, RotPct = o.D.RotPct, PosPct = o.D.PosPct, RollPct = o.D.RollPct, Smoothness = o.D.Smoothness, Fx = o.D.Fx }).ToList();
             Directory.CreateDirectory(Dir);
-            File.WriteAllText(Path.Combine(Dir, clipKey + ".fx.json"), JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(Path.Combine(Dir, clipKey + ".fx.json"), JsonSerializer.Serialize(list, global::HankModPack.PackFiles.Json));
         }
         catch (Exception e) { Log($"TLFX: could not save the clip's effects: {e.Message}"); }
     }
@@ -689,7 +647,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 if (frames.Contains(pf) && !keys.Any(o => Math.Abs(o.Frame - pf) <= 1))
                 {
                     keys.Add(new FxKey { Frame = pf });
-                    SyncKeyframes(); dirty = true;
+                    SyncKeyframes();
                     Log($"TLFX: game keyframe added at frame {pf}: effect keyframe added too");
                 }
             }
@@ -867,7 +825,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         keys.Add(k);
         if (first && lastGameCount <= 0) TrimStartTo(k.Frame);
         SyncKeyframes();
-        dirty = true;
         Log($"TLFX: effect keyframe created at frame {k.Frame}");
         lastAutoKey = k; lastAutoAt = Unity.Time;
         return k;
@@ -921,7 +878,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 }
                 foreach (var (l, v) in tmp.Fx) if (own(l) && !k.D.Fx.ContainsKey(l)) k.D.Fx[l] = v;
             }
-            SyncKeyframes(); dirty = true;
+            SyncKeyframes();
             Log($"TLFX: '{tab}/{fxScope}' keyframe added at frame {k.Frame}");
             return;
         }
@@ -955,7 +912,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 break;
         }
         SyncKeyframes();
-        dirty = true;
         Log($"TLFX: '{tab}' keyframe added at frame {k.Frame}");
     }
 
@@ -1040,7 +996,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (!clipboard.TryGetValue(tab + CbSub(tab), out var c)) { Log($"TLFX: nothing copied for '{tab}' yet"); return; }
         var k = SelOrCreate();
         Paste(k.D, tab, c);
-        SyncKeyframes(); dirty = true; previewTod = -1; previewShake = null;
+        SyncKeyframes(); previewTod = -1; previewShake = null;
         Log($"TLFX: paste '{tab}': {c.Fx.Count} effect value(s), keyframe at frame {k.Frame}, playhead {curFrame:0}");
         if (tab != "Weather" && tab != "Camera Shake") { fxPreviewUntil = 0; foreach (var (l, v) in c.Fx) { var q = fx.FirstOrDefault(x => x.Label == l); if (q != null) { try { FxWrite(q, v); } catch { } } } PushFx(true); }
         Log($"TLFX: '{tab}' pasted at frame {k.Frame}");
@@ -1071,7 +1027,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             if (k == null) { k = new FxKey { Frame = target }; keys.Add(k); }
             Paste(k.D, tab, copy);
         }
-        SyncKeyframes(); dirty = true;
+        SyncKeyframes();
         Log($"TLFX: '{tab}' duplicated from frame {from} to {targets.Count} keyframe(s) ({(all ? "all" : "next frame")}): {string.Join(", ", targets)}");
     }
 
@@ -1097,7 +1053,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 break;
         }
         previewTod = -1; previewShake = null;
-        SyncKeyframes(); dirty = true;
+        SyncKeyframes();
         Log($"TLFX: '{tab}' values reset at frame {k.Frame}");
     }
 
@@ -1108,7 +1064,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         SyncKeyframes();
         RestoreFx();
         previewTod = -1; previewShake = null; fxPreviewUntil = 0;
-        dirty = true;
         Log("TLFX: all effect keyframes removed");
     }
 
@@ -1116,12 +1071,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     /// <summary>The Save / Load / Delete drop-downs of the keyframe panel.</summary>
     void SaveLoadRows(RawFormMenu menu, Func<Action, nint> AC, Func<Func<string>, nint> GS, Func<Action<string>, nint> SS)
     {
-        string Cycle(List<string> list, ref int index, int step)
-        {
-            if (list.Count == 0) { index = 0; return ""; }
-            index = ((index + step) % list.Count + list.Count) % list.Count;
-            return list[index];
-        }
         string WhatLabel() => saveWhat switch { "Game" => "Game keyframes", "FX" => "FX keyframes", _ => "Game + FX keyframes" };
 
         menu.Accordion("Save keyframes", AC(() =>
@@ -1178,14 +1127,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     }
     (string Map, string Name)? armedDelete;
 
-    /// <summary>The tab's buttons, laid out like the game's own: Add, then Copy | Paste and Duplicate | Delete.</summary>
-    void TabToggle(RawFormMenu menu, Func<Func<bool>, nint> GB, Func<Action<bool>, nint> SB, string tab, IEnumerable<FxParam>? members)
-    {
-        var bit = Array.FindIndex(TabColors, t => t.Tab == tab);
-        menu.mfh("Use at this keyframe", GB(() => Selected() is { } k && bit >= 0 && (TabMask(k.D) & (1 << bit)) != 0),
-            SB(v => { if (v) AddTab(tab, members); else ClearTab(tab); }), false);
-    }
-
     void EditButtons(RawFormMenu menu, Func<Action, nint> AC, Func<Func<string>, nint> GS, string tab, IEnumerable<FxParam>? members)
     {
         menu.Button("Add Keyframe", AC(() => AddTab(tab, members)));
@@ -1211,7 +1152,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             foreach (var label in k.D.Fx.Keys.Where(own).ToList()) k.D.Fx.Remove(label);
             previewTod = -1; previewShake = null; fxPreviewUntil = 0;
             if (TabMask(k.D) == 0) keys.Remove(k);
-            SyncKeyframes(); dirty = true;
+            SyncKeyframes();
             Log($"TLFX: '{tab}/{fxScope}' removed from the effect keyframe at frame {k.Frame}");
             return;
         }
@@ -1226,7 +1167,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         previewTod = -1; previewShake = null; fxPreviewUntil = 0;
         if (TabMask(k.D) == 0) keys.Remove(k);
         SyncKeyframes();
-        dirty = true;
         Log($"TLFX: '{tab}' removed from the effect keyframe at frame {k.Frame}");
     }
 
@@ -1245,7 +1185,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             foreach (var (setting, v) in vals)
                 if (CamKeyMap.TryGetValue(setting, out var ck) && k.D.Fx.ContainsKey("Cam/" + ck)) { k.D.Fx["Cam/" + ck] = v; n++; }
         if (n == 0) return;
-        dirty = true; SyncKeyframes();
+        SyncKeyframes();
         Log($"TLFX: camera preset written into {n} keyframe values" + (only != null ? $" (the keyframe at frame {only.Frame} only)" : " (all keyframes)"));
     }
 
@@ -1261,7 +1201,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         }
         armedClearFx = (0, false);
         keys.Clear(); SyncKeyframes();
-        dirty = true; previewTod = -1; previewShake = null; fxPreviewUntil = 0;
+        previewTod = -1; previewShake = null; fxPreviewUntil = 0;
         Log("TLFX: all effect keyframes deleted");
     }
 
@@ -1273,7 +1213,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (k == null) { Log("TLFX: no effects keyframe to delete"); return; }
         keys.Remove(k);
         SyncKeyframes();
-        dirty = true; previewTod = -1; previewShake = null; fxPreviewUntil = 0;
+        previewTod = -1; previewShake = null; fxPreviewUntil = 0;
         Log($"TLFX: effect keyframe at frame {k.Frame} deleted");
     }
 
@@ -1285,28 +1225,37 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     /// <summary>Value of a sky option (sun direction / height, moon phase) at the playhead, blended between the keyframes that have it.</summary>
     float? EvalSky(string label)
     {
-        var k = ordered.Where(o => o.D.Fx.ContainsKey(label)).ToArray();
-        if (k.Length == 0) return null;
-        var f = CurFrame;
-        if (f < k[0].Frame) return null;
-        if (label is "Cam/FollowOn" or "Cam/PovOn" or "Cam/DroneOn" or "Cam/Mode" or "Pad/Show" or "Pad/Theme" or "Pad/Pos" || label.StartsWith("Photo/"))
+        if (!KeysAround(label, curFrame, out var s) || curFrame < s.FirstFrame) return null;
+        if (label is "Cam/FollowOn" or "Cam/PovOn" or "Cam/DroneOn" or "Cam/Mode" or "Pad/Show" or "Pad/Theme" or "Pad/Pos" || label.StartsWith("Photo/", StringComparison.Ordinal))
+            return s.Held;   // the on / off switches of the cameras are not blended: the value holds from a keyframe until the next one (every other value is blended smoothly)
+        if (s.Count == 1 || curFrame >= s.LastFrame) return s.Last;
+        return s.A + (s.B - s.A) * Blend(s, curFrame);
+    }
+
+    /// <summary>What the keyframes say about one value around a frame: read in one pass, without any list (it runs for dozens of values every frame).</summary>
+    struct KeySpan
+    {
+        public int Count, FirstFrame, LastFrame, FrameA, FrameB;
+        public float Last, Held, A, B;   // Held: the value of the last keyframe at or before the frame; A / B: the two keyframes around it
+    }
+    bool KeysAround(string label, float f, out KeySpan s)
+    {
+        s = default; var found = false; var prevFrame = 0; var prev = 0f; var passed = false;
+        foreach (var (frame, d) in ordered)
         {
-            // The on / off switches of the cameras are not blended: the value holds from a keyframe until the next one.
-            // (Every other camera value, FOV, distance, angle... is blended smoothly between keyframes, like the effects.)
-            var held = k[0].D.Fx[label];
-            foreach (var kk in k) { if (kk.Frame <= f) held = kk.D.Fx[label]; else break; }
-            return held;
+            if (!d.Fx.TryGetValue(label, out var v)) continue;
+            if (s.Count == 0) { s.FirstFrame = frame; s.Held = v; }
+            else if (!found && !(f > frame)) { found = true; s.FrameA = prevFrame; s.FrameB = frame; s.A = prev; s.B = v; }
+            if (!passed) { if (frame <= f) s.Held = v; else passed = true; }
+            s.Count++; s.LastFrame = frame; s.Last = v; prevFrame = frame; prev = v;
         }
-        if (k.Length == 1 || f >= k[^1].Frame) return k[^1].D.Fx[label];
-        for (var i = 0; i < k.Length - 1; i++)
-        {
-            if (f > k[i + 1].Frame) continue;
-            var span = k[i + 1].Frame - k[i].Frame;
-            var u = span <= 0 ? 1 : (f - k[i].Frame) / span;
-            if (Smooth) u = u * u * (3 - 2 * u);
-            return k[i].D.Fx[label] + (k[i + 1].D.Fx[label] - k[i].D.Fx[label]) * u;
-        }
-        return k[^1].D.Fx[label];
+        return s.Count > 0;
+    }
+    float Blend(in KeySpan s, float f)
+    {
+        var span = s.FrameB - s.FrameA;
+        var u = span <= 0 ? 1 : (f - s.FrameA) / span;
+        return Smooth ? u * u * (3 - 2 * u) : u;
     }
 
     // ================= replay camera as keyframes =================
@@ -1320,7 +1269,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             if (!InTab(l, tab) || k.D.Fx.ContainsKey(l)) continue;
             k.D.Fx[l] = l is "Cam/FollowOn" or "Cam/PovOn" ? 1 : EvalSky(l) ?? v;
         }
-        dirty = true;
     }
 
     /// <summary>A camera value at the playhead: blended between the keyframes that have it, null when the clip has none (then the setting applies).</summary>
@@ -1479,13 +1427,11 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     // ================= the play cameras, in the in-game camera menu (F3) =================
 
     readonly HashSet<string> playTitlesLogged = new();
-    readonly Dictionary<nint, float> playInjectedAt = new();
 
     /// <summary>
     /// Outside the replay: only writes the title of each menu the game opens to the log (so the F3 camera menu can be identified).
     /// It does NOT touch the menus: their pointers can outlive the scene, and reading one crashed the game while a map was loading.
-    /// The play camera tabs (<see cref="AddPlayCameraRows"/>) stay switched off until the menu to put them in is known; the camera editor
-    /// (D-pad down + Share) replaces them.
+    /// The play cameras are set in the camera editor (D-pad down + Share).
     /// </summary>
     void InjectPlayMenus()
     {
@@ -1495,59 +1441,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     }
 
 
-
-    void AddPlayCameraRows(nint menuPtr, string where)
-    {
-        InitDelegateClasses();
-        var pc = HankModPack.PlayCamerasMod.Instance!;
-        var menu = new RawFormMenu(menuPtr);
-        var getF = (nint)(delegate* unmanaged<nint, nint, float>)&GetF;
-        var getB = (nint)(delegate* unmanaged<nint, nint, byte>)&GetB;
-        var getS = (nint)(delegate* unmanaged<nint, nint, nint>)&GetS;
-        var setF = (nint)(delegate* unmanaged<nint, float, nint, void>)&SetF;
-        var setB = (nint)(delegate* unmanaged<nint, byte, nint, void>)&SetB;
-        var runAct = (nint)(delegate* unmanaged<nint, nint, void>)&RunAct;
-        nint GF(Func<float> g) => MakeDelegate(funcFloat!.Value, getF, new Binding { GetF = g });
-        nint SF(Action<float> s) => MakeDelegate(actionFloat!.Value, setF, new Binding { SetF = s });
-        nint GB(Func<bool> g) => MakeDelegate(funcBool!.Value, getB, new Binding { GetB = g });
-        nint SB(Action<bool> s) => MakeDelegate(actionBool!.Value, setB, new Binding { SetB = s });
-        nint GS(Func<string> g) => MakeDelegate(funcString!.Value, getS, new Binding { GetS = g });
-        nint AC(Action a) => MakeDelegate(actionPlain!.Value, runAct, new Binding { Act = a });
-        void Put(string key, System.Text.Json.Nodes.JsonNode v) { try { pc.SetSetting(key, v); } catch (Exception e) { LogOnce("play-set", e); } }
-
-        menu.Header("Hank Mod Pack: play cameras");
-        menu.Info(GS(() => $"Camera in use: {pc.CurrentName}. Opening a tab switches to that camera; every change is live."), false, null, 0f);
-        menu.mfh("Game camera (no play camera)", GB(() => pc.CurrentName == "Game camera"), SB(v => { if (v) pc.Select("Game camera"); }), false);
-
-        foreach (var (cam, section) in new[] { ("POV", "POV"), ("Follow cam", "Follow cam"), ("Drone", "Drone") })
-        {
-            menu.Accordion($"Camera: {cam}", AC(() =>
-            {
-                // Opening the tab shows this camera in the game while its settings are edited (not while the menu is still being built).
-                if (playInjectedAt.TryGetValue(menuPtr, out var at) && Unity.Time - at > 0.5f && pc.CurrentName != cam)
-                {
-                    pc.Select(cam);
-                    Log($"TLFX: play camera tab opened: {cam}");
-                }
-                menu.mfh($"Use the {cam} camera", GB(() => pc.CurrentName == cam), SB(v => pc.Select(v ? cam : "Game camera")), false);
-                foreach (var st in pc.Settings.Where(x => x.Section == section).ToList())
-                {
-                    var s = st;
-                    switch (s.Kind)
-                    {
-                        case SettingKind.Toggle:
-                            menu.mfh(s.Label, GB(() => pc.GetBool(s.Key)), SB(v => Put(s.Key, System.Text.Json.Nodes.JsonValue.Create(v)!)), false);
-                            break;
-                        case SettingKind.Slider:
-                            var dec = s.Step >= 1 ? 0 : s.Step >= 0.1 ? 1 : 2;
-                            menu.Slider(s.Label, (float)s.Min, (float)s.Max, GF(() => (float)pc.GetDouble(s.Key)), SF(v => Put(s.Key, System.Text.Json.Nodes.JsonValue.Create((double)v)!)), (float)Math.Max(s.Step, 0.0001), dec);
-                            break;
-                    }
-                }
-            }), false);
-        }
-        Log($"TLFX: play camera tabs added to the menu '{where}'");
-    }
 
     // ================= Alpine Vision: live controls for the other mod =================
 
@@ -1630,7 +1523,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     // ================= lights: the rider's headlamp and a light on the camera =================
 
     string lightMode = "Off";
-    string LightLabel() => lightMode == "CamLight" ? "Cam lamp on" : "Off (the game decides)";
 
     void SetLights(string mode)
     {
@@ -1716,7 +1608,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     {
         if (!inReplay) return;
         var k = SelOrCreate(); foreach (var (l, x) in PadSnapshot()) if (!k.D.Fx.ContainsKey(l)) k.D.Fx[l] = x;
-        k.D.Fx[label] = v; dirty = true; SyncKeyframes();
+        k.D.Fx[label] = v; SyncKeyframes();
     }
     // ---- Photo camera keyframes (Photo/Yaw, Pitch, Track, Focal, Side Bars, Top Bars): the camera on its tripod and the black bars change along the replay
     static IEnumerable<(string, float)> PhotoSnapshot()
@@ -1732,7 +1624,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     {
         if (!inReplay) return;
         var k = SelOrCreate(); foreach (var (l, x) in PhotoSnapshot()) if (!k.D.Fx.ContainsKey(l)) k.D.Fx[l] = x;
-        k.D.Fx[label] = v; dirty = true; SyncKeyframes();
+        k.D.Fx[label] = v; SyncKeyframes();
         if (label is "Photo/Side Bars" or "Photo/Top Bars" or "Photo/Vig" or "Photo/VigSize" or "Photo/VigSoft" or "Photo/Circle" or "Photo/CircleSoft") { try { MirrorFisheyeToGame(); } catch (Exception e) { LogOnce("fishmirror", e); } }
     }
     /// <summary>The exported video is drawn by the game, which does not see the mod's own overlays: the bars, the vignette and the round contour are also put on the game's own effects (Stylize), as keyframe values, so the export has them.</summary>
@@ -1900,8 +1792,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         l.Scaled = moved;
     }
 
-    float EnvValue(string label) { var e = envOpts.FirstOrDefault(x => x.Label == label); if (e == null) return float.NaN; try { return EnvRead(e); } catch { return float.NaN; } }
-
     // ---- The cam lamp made by the mod is a spotlight with its own settings, all keyframable ("Lamp/<name>"): intensity, range, beam width and edge softness.
     static readonly (string Key, string Name, float Min, float Max, float Def, float Step, int Dec)[] LampParams =
     {
@@ -1951,7 +1841,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         var p = LampParams.First(x => x.Key == key);
         v = Math.Clamp(v, p.Min, p.Max);
         lampBase[key] = v;
-        var k = SelOrCreate(); k.D.Fx[LampLabel(key)] = v; dirty = true; SyncKeyframes();
+        var k = SelOrCreate(); k.D.Fx[LampLabel(key)] = v; SyncKeyframes();
         nextLampPass = 0;
     }
     void LampPreset(int i)
@@ -2009,7 +1899,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 var g = (byte)(LensValue(lens, u, v) * 255 + 0.5f); var i = (y * N + x) * 4;
                 px[i] = g; px[i + 1] = g; px[i + 2] = g; px[i + 3] = g;
             }
-        return lensTex[lens] = global::HankModPack.HudArt.MakeTexture(px, N, N);
+        return lensTex[lens] = HankModPack.Pin.Keep(global::HankModPack.HudArt.MakeTexture(px, N, N));
     }
     static Il2CppMethod setCookieM; static bool setCookieReady;
     /// <summary>Puts a lens (beam pattern) on a Light component; returns an error text or null. The method is looked up with its argument type (the name alone is not found in this build).</summary>
@@ -2080,7 +1970,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (lampLens != lampAppliedLens || (lampType != 0 && lampAppliedLens != 0)) { ApplyCookie(ownLampComp, lampType == 0 ? lampLens : 0); lampAppliedLens = lampType == 0 ? lampLens : 0; }
         if (lampShadows != lampAppliedShadows)
         {
-            var sh = lampShadows; var strength = 1f; var bias = 0.03f; var nb = 0.3f;
+            var sh = lampShadows; var strength = 1f; var nb = 0.3f;
             Unity.Call(ownLampComp, "set_shadows", (nint)(&sh));
             try { Unity.Call(ownLampComp, "set_shadowStrength", (nint)(&strength)); } catch (Exception e) { LogOnce("lampshadow1", e); }
             try { Unity.Call(ownLampComp, "set_shadowNormalBias", (nint)(&nb)); } catch (Exception e) { LogOnce("lampshadow2", e); }
@@ -2377,19 +2267,11 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (k == null) { k = new FxKey { Frame = f.Frame }; keys.Add(k); SyncKeyframes(); }
         var v = FreeValues(f);
         for (var i = 0; i < FreeFields.Length; i++) k.D.Fx[FreeLabel(f.Id, FreeFields[i])] = v[i];
-        dirty = true;
     }
 
     /// <summary>The rider's transform (the game camera's target, else the ragdoll spawner's rider), and a point on the chest to aim at.</summary>
     nint lastFollow; bool riderLogged;
     internal static bool InReplayNow => current?.inReplay ?? false;
-    /// <summary>Where the rider's body is (the rider object's position).</summary>
-    internal static bool RiderRoot(out Vector3 p)
-    {
-        p = default;
-        if (current == null || !current.RiderPoint(out var q)) return false;
-        p = new Vector3(q.X, q.Y - 0.6f, q.Z); return true;
-    }
     bool RiderPoint(out Vector3 pt)
     {
         pt = default;
@@ -2599,7 +2481,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         var v = freeLights.Where(x => x.Follow || x.Sdr).ToList();
         foreach (var l in freeLights) if (l.Vw) { l.Vw = false; FreeStore(l); }
         // the choice is also written in the selected keyframe, so the timeline shows the drone icon there (and the view follows the keyframes)
-        try { var kk = SelOrCreate(); kk.D.Fx.Remove("Cam/Mode"); kk.D.Fx["Cam/DroneOn"] = i == 0 ? 0 : 1; if (i != 0) { if (kk.D.Fx.ContainsKey("Cam/FollowOn")) kk.D.Fx["Cam/FollowOn"] = 0; if (kk.D.Fx.ContainsKey("Cam/PovOn")) kk.D.Fx["Cam/PovOn"] = 0; } dirty = true; SyncKeyframes(); } catch (Exception e) { Log("TLFX: drone key: " + e.Message); }
+        try { var kk = SelOrCreate(); kk.D.Fx.Remove("Cam/Mode"); kk.D.Fx["Cam/DroneOn"] = i == 0 ? 0 : 1; if (i != 0) { if (kk.D.Fx.ContainsKey("Cam/FollowOn")) kk.D.Fx["Cam/FollowOn"] = 0; if (kk.D.Fx.ContainsKey("Cam/PovOn")) kk.D.Fx["Cam/PovOn"] = 0; } SyncKeyframes(); } catch (Exception e) { Log("TLFX: drone key: " + e.Message); }
         if (i == 0) { if (rc.Mode == "Drone view") rc.SetMode("Off"); }
         else
         {
@@ -2636,13 +2518,13 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         var dir = System.IO.Path.Combine(DroneModelsDir, c[dk - 3]);
         var obj = Directory.GetFiles(dir, "*.obj").OrderBy(x => x).First(); var stamp = File.GetLastWriteTimeUtc(obj);
         if (!customDroneCache.TryGetValue(obj, out var m) || m.Stamp != stamp || m.Mesh == 0 || Unity.IsNull(m.Mesh))
-        { var mesh = global::HankModPack.CustomObjectsStore.MeshFromFile(obj); if (mesh == 0) return null; m = (mesh, 0, stamp); customDroneCache[obj] = m; }
+        { var mesh = global::HankModPack.CustomObjectsStore.MeshFromFile(obj); if (mesh == 0) return null; m = (HankModPack.Pin.Keep(mesh), 0, stamp); customDroneCache[obj] = m; }
         var pngs = Directory.GetFiles(dir, "*.png").OrderBy(x => System.IO.Path.GetFileNameWithoutExtension(x), StringComparer.OrdinalIgnoreCase).ToArray();
         nint tex = 0;
         if (pngs.Length > 0)
         {
             var png = pngs[Math.Clamp(dt, 0, pngs.Length - 1)]; var key = png + "|" + File.GetLastWriteTimeUtc(png).Ticks;
-            if (!customDroneTex.TryGetValue(key, out tex) || tex == 0 || Unity.IsNull(tex)) { tex = global::HankModPack.CustomObjectsStore.LoadPng(File.ReadAllBytes(png)); customDroneTex[key] = tex; }
+            if (!customDroneTex.TryGetValue(key, out tex) || tex == 0 || Unity.IsNull(tex)) { tex = HankModPack.Pin.Keep(global::HankModPack.CustomObjectsStore.LoadPng(File.ReadAllBytes(png))); customDroneTex[key] = tex; }
         }
         return (m.Mesh, tex);
     }
@@ -2694,7 +2576,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                     }
                     if (bestScore == 3) break;
                 }
-                if (best != 0) { litMaterial = Unity.Instantiate(best); Log("TLFX: drone model material copied from the game's shader '" + bestName + "'"); }
+                if (best != 0) { litMaterial = HankModPack.Pin.Keep(Unity.Instantiate(best)); Log("TLFX: drone model material copied from the game's shader '" + bestName + "'"); }
                 if (litMaterial == 0) Log("TLFX: no lit game material found for the drone model: the default one is used");
             }
             return litMaterial == 0 ? 0 : Unity.Instantiate(litMaterial);
@@ -2818,7 +2700,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             var conv = Il2Cpp.RequireClass("UnityEngine.ImageConversionModule.dll", "UnityEngine.ImageConversion");
             if (!conv.Method("LoadImage", "UnityEngine.Texture2D", "System.Byte[]").Invoke<bool>(0, tex, arr)) return 0;
             UnityProperties.Set(tex, "set_wrapMode", 0); UnityProperties.Set(tex, "set_filterMode", 1);
-            themeTex[name] = (tex, stamp);
+            themeTex[name] = (HankModPack.Pin.Keep(tex), stamp);
             return tex;
         }
         catch { return 0; }
@@ -2844,8 +2726,8 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             SetMeshArray(mesh, "set_uv", Unity.Class("UnityEngine.Vector2"), u2);
             SetMeshArray(mesh, "set_triangles", Il2Cpp.RequireClass("mscorlib.dll", "System.Int32"), tri);
             Unity.Call(mesh, "RecalculateBounds");
-            droneMesh = mesh;
-            droneTex = global::HankModPack.HudArt.MakeTexture(d.Tex, d.Ts, d.Ts);
+            droneMesh = HankModPack.Pin.Keep(mesh);
+            droneTex = HankModPack.Pin.Keep(global::HankModPack.HudArt.MakeTexture(d.Tex, d.Ts, d.Ts));
         }
         var prim = 3;
         var go = Unity.CallStatic(Unity.Class("UnityEngine.GameObject"), "CreatePrimitive", (nint)(&prim));
@@ -2920,7 +2802,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             {
                 var motor = ModelPrimitive(f.Model, 2, new Vector3(x, 0.04f, z), new Vector3(0.07f, 0.04f, 0.07f), body);
                 var prop = ModelPrimitive(f.Model, 2, new Vector3(x, 0.09f, z), new Vector3(0.34f, 0.004f, 0.34f), rotor);
-                if (prop != 0) f.Rotors.Add(prop);
+                if (prop != 0) f.Rotors.Add(HankModPack.Pin.Keep(prop));
             }
             Log("TLFX: simple drone model built");
         }
@@ -3038,7 +2920,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     void DroneWrite(FreeLight f, int i, float v)
     {
         if (!inReplay) return;
-        var k = SelOrCreate(); k.D.Fx[FreeLabel(f.Id, DroneKeys[i])] = v; dirty = true; SyncKeyframes();
+        var k = SelOrCreate(); k.D.Fx[FreeLabel(f.Id, DroneKeys[i])] = v; SyncKeyframes();
     }
     void DroneEval(FreeLight f)
     {
@@ -3128,7 +3010,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     }
     void LightSetsWrite(JsonObject root)
     {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(LightSetsFile)!); File.WriteAllText(LightSetsFile, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true })); }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(LightSetsFile)!); File.WriteAllText(LightSetsFile, root.ToJsonString(global::HankModPack.PackFiles.Json)); }
         catch (Exception e) { LogOnce("lswrite", e); }
     }
     List<string> LightSetNames()
@@ -3294,7 +3176,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     void FreeSpawn(FreeLight f)
     {
         f.Go = OwnedGameObject.Create("Hank.FreeLight " + f.Id);
-        f.Comp = f.Go.AddComponent("UnityEngine.Light");
+        f.Comp = HankModPack.Pin.Keep(f.Go.AddComponent("UnityEngine.Light"));
     }
 
     /// <summary>Destroys the light object only (the keyframe data stays).</summary>
@@ -3312,7 +3194,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         FreeDespawn(f); freeLights.RemoveAt(i); freeSel = Math.Clamp(freeSel, 0, Math.Max(0, freeLights.Count - 1));
         var pre = $"Free/{f.Id}/";
         foreach (var o in keys) foreach (var l in o.D.Fx.Keys.Where(x => x.StartsWith(pre)).ToList()) o.D.Fx.Remove(l);
-        dirty = true; SyncKeyframes();
+        SyncKeyframes();
     }
     void FreeClear() { while (freeLights.Count > 0) FreeRemove(freeLights.Count - 1); }
     /// <summary>On leaving the replay: lights set to "Leave in game" stay where they are (they keep lighting while playing); the others go.</summary>
@@ -3533,7 +3415,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         {
             ownLamp?.Dispose();
             ownLamp = OwnedGameObject.Create("Hank.CamLamp");
-            ownLampComp = ownLamp.AddComponent("UnityEngine.Light");
+            ownLampComp = HankModPack.Pin.Keep(ownLamp.AddComponent("UnityEngine.Light"));
             var type = 0; var angle = 100f;
             Unity.Call(ownLampComp, "set_type", (nint)(&type));
             Unity.Call(ownLampComp, "set_spotAngle", (nint)(&angle));
@@ -3591,7 +3473,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (!lamps.TryGetValue(name, out var l)) return;
         if (channel == 0) l.R = v; else if (channel == 1) l.G = v; else l.B = v;
         l.Tinted = true; nextLampPass = 0;
-        var k = SelOrCreate(); k.D.Fx[$"Env/{name}/{"RGB"[channel]}"] = v; dirty = true; SyncKeyframes();
+        var k = SelOrCreate(); k.D.Fx[$"Env/{name}/{"RGB"[channel]}"] = v; SyncKeyframes();
     }
 
     // ---- F3 options as effect keyframes: stored as "Env/<option>" (lamp colours "Env/<lamp>/R|G|B"), blended between keyframes like the image effects.
@@ -3603,7 +3485,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         v = Math.Clamp(v, Math.Min(e.Min, e.Max), Math.Max(e.Min, e.Max)); if (e.IsInt || e.IsBool) v = MathF.Round(v);
         var label = "Env/" + e.Label;
         if (!envOrig.ContainsKey(label)) { try { envOrig[label] = EnvRead(e); } catch { } }
-        var k = SelOrCreate(); k.D.Fx[label] = v; dirty = true; SyncKeyframes();
+        var k = SelOrCreate(); k.D.Fx[label] = v; SyncKeyframes();
         try { EnvWrite(e, v); } catch { }
     }
 
@@ -3638,7 +3520,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 nextLampPass = 0;
                 continue;
             }
-            var e = envOpts.FirstOrDefault(x => "Env/" + x.Label == label);
+            var e = envOpts.FirstOrDefault(x => IsEnvLabel(label, x.Label));
             if (e == null) continue;
             if (v is not { } val)
             {
@@ -3652,7 +3534,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         }
         foreach (var label in envOrig.Keys.Where(k => !labels.Contains(k)).ToList())
         {
-            var e = envOpts.FirstOrDefault(x => "Env/" + x.Label == label);
+            var e = envOpts.FirstOrDefault(x => IsEnvLabel(label, x.Label));
             if (e != null) { try { EnvWrite(e, envOrig[label]); } catch { } }
             envOrig.Remove(label);
         }
@@ -3663,7 +3545,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         try
         {
             if (envOrig.Count > 0 && envOpts.Count > 0 && EnvIntact())
-                foreach (var (label, o) in envOrig) { var e = envOpts.FirstOrDefault(x => "Env/" + x.Label == label); if (e != null) { try { EnvWrite(e, o); } catch { } } }
+                foreach (var (label, o) in envOrig) { var e = envOpts.FirstOrDefault(x => IsEnvLabel(label, x.Label)); if (e != null) { try { EnvWrite(e, o); } catch { } } }
         }
         catch { }
         envOrig.Clear();
@@ -3715,6 +3597,8 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     }
     readonly HashSet<nint> envSeenMenus = new();
 
+    /// <summary>label == "Env/" + name, without making that text (asked for every option, every frame).</summary>
+    static bool IsEnvLabel(string label, string name) => label.Length == name.Length + 4 && label.StartsWith("Env/", StringComparison.Ordinal) && label.EndsWith(name, StringComparison.Ordinal);
     float EnvRead(EnvParam p)
     {
         var r = Delegates.Invoke(p.Get);
@@ -3913,11 +3797,11 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         try { ApplyFx(); PushFx(); } catch (Exception e) { LogOnce("fxapply", e); }
         MaintainTrim();
         WatchGameKeys();
-        dirty = false;   // nothing is written to disk by itself: only the "Save keyframes" button saves
+        // nothing is written to disk by itself: only the "Save keyframes" button saves
 
         if (Unity.Time > nextDiag)
         {
-            nextDiag = Unity.Time + 3f;
+            nextDiag = Unity.Time + 15f;
             var rec = Recorder.Instance.Raw;
             var clip = Recorder.Instance.Clip;
             var sh = EvalShake(); var a = sh.Amp; var hz = sh.Hz;
@@ -4255,34 +4139,18 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 if (Math.Abs(FxRead(p) - target) > 1e-4f * Math.Max(1, Math.Abs(p.Max - p.Min))) FxWrite(p, target);
                 continue;
             }
-            var keys = ordered.Where(o => o.D.Fx.ContainsKey(p.Label)).ToArray();
-            if (keys.Length == 0)
+            if (!KeysAround(p.Label, f, out var ks))
             {
                 if (fxOrig.TryGetValue(p.Label, out var o)) { FxWrite(p, o); fxOrig.Remove(p.Label); lastFx.Remove(p.Label); }
                 continue;
             }
-            if (f < keys[0].Frame)
+            if (f < ks.FirstFrame)
             {
                 // Before the first keyframe: the game's own value.
                 if (fxOrig.TryGetValue(p.Label, out var o0)) { FxWrite(p, o0); fxOrig.Remove(p.Label); lastFx.Remove(p.Label); }
                 continue;
             }
-            float v;
-            if (keys.Length == 1 || f >= keys[^1].Frame) v = keys[^1].D.Fx[p.Label];
-            else
-            {
-                v = keys[^1].D.Fx[p.Label];
-                for (var i = 0; i < keys.Length - 1; i++)
-                {
-                    if (f > keys[i + 1].Frame) continue;
-                    var span = keys[i + 1].Frame - keys[i].Frame;
-                    var u = span <= 0 ? 1 : (f - keys[i].Frame) / span;
-                    if (Smooth) u = u * u * (3 - 2 * u);
-                    var a = keys[i].D.Fx[p.Label]; var b = keys[i + 1].D.Fx[p.Label];
-                    v = p.IsInt ? a : a + (b - a) * u;
-                    break;
-                }
-            }
+            var v = ks.Count == 1 || f >= ks.LastFrame ? ks.Last : p.IsInt ? ks.A : ks.A + (ks.B - ks.A) * Blend(ks, f);
             if (!fxOrig.ContainsKey(p.Label)) fxOrig[p.Label] = FxRead(p);
             // The game may put its own value back between frames, so compare with what the slider holds now (not with our last write).
             var now = FxRead(p);
@@ -4302,7 +4170,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     /// <summary>Sets an image effect like the sliders of the other tabs do: the value goes to the game at once and to the selected keyframe (one is placed when none is selected).</summary>
     void FxSetKey(FxParam q, float v)
     {
-        var k = SelOrCreate(); k.D.Fx[q.Label] = v; dirty = true; fxPreviewUntil = Unity.Time + 1.5f;
+        var k = SelOrCreate(); k.D.Fx[q.Label] = v; fxPreviewUntil = Unity.Time + 1.5f;
         try { FxWrite(q, v); PushFx(); } catch { }
         SyncKeyframes();
     }
@@ -4401,7 +4269,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
 
     void Touch(KfData d, bool previewTime, bool previewShk)
     {
-        dirty = true;
         previewUntil = Unity.Time + 1.5f;
         previewTod = previewTime ? d.TodVal : -1;
         previewShake = previewShk ? d : null;
@@ -4450,7 +4317,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                     var r = Unity.Call<Rect>(chain[i], "get_rect"); var sc = Unity.Call<Vector3>(chain[i], "get_lossyScale").X;
                     if (r.Width * sc < screenW * 0.5f) win = chain[i]; else break;
                 }
-                pinWindow[menu] = win;
+                pinWindow[HankModPack.Pin.Keep(menu)] = HankModPack.Pin.Keep(win);
                 if (!pinLogged) { pinLogged = true; var wr0 = Unity.Call<Rect>(win, "get_rect"); Log($"TLFX: keyframe window = '{Unity.Name(win)}' ({wr0.Width:0}x{wr0.Height:0}), screen {rr.Width:0} wide"); }
             }
             var wr = Unity.Call<Rect>(win, "get_rect"); var ws = Unity.Call<Vector3>(win, "get_lossyScale").X;
@@ -4709,7 +4576,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             void Sky(string label, string key, float min, float max, float step, Func<Jibbers.Interop.Game.EnvironmentManager, float> live)
                 => menu.Slider(label, min, max,
                     GF(() => Selected() is { } k && k.D.Fx.TryGetValue(key, out var v) ? v : (EnvManager.First() is { } e ? live(e.Raw) : 0f)),
-                    SF(v => { var k = SelOrCreate(); k.D.Fx[key] = v; dirty = true; SyncKeyframes(); }), step, 1);
+                    SF(v => { var k = SelOrCreate(); k.D.Fx[key] = v; SyncKeyframes(); }), step, 1);
             menu.Accordion("Time", AC(() =>
             {
                 menu.Slider("Time of day", 0f, 1f, GF(() => Selected()?.D.TodVal ?? CurrentEnvTime()), SF(v => { var k = SelOrCreate(); k.D.TodVal = v; k.D.Tod = true; Touch(k.D, true, false); }), 0.01f, 2);
@@ -4806,8 +4673,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
 
         if (HankModPack.ReplayCameraMod.Instance is { } rc)
         {
-            void RcSlider(string label, string key, float min, float max, float step, int dec, Func<float> get)
-                => menu.Slider(label, min, max, GF(get), SF(v => rc.Set(key, v)), step, dec);
             void RcChoice(string title, string key, Func<string> get, params string[] options)
                 => menu.Accordion(title, AC(() =>
                 {
@@ -4819,7 +4684,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             void CamKey(string tab, string label, string key, float min, float max, float step, int dec, Func<float> baseVal)
                 => menu.Slider(label, min, max,
                     GF(() => Selected() is { } k && k.D.Fx.TryGetValue("Cam/" + key, out var v) ? v : (EvalSky("Cam/" + key) ?? baseVal())),
-                    SF(v => { var k = SelOrCreate(); EnsureCam(k, tab); k.D.Fx["Cam/" + key] = v; dirty = true; SyncKeyframes(); }), step, dec);
+                    SF(v => { var k = SelOrCreate(); EnsureCam(k, tab); k.D.Fx["Cam/" + key] = v; SyncKeyframes(); }), step, dec);
             void CamTop(string tab)
             {
                 menu.Info(GS(() => "Now: " + rc.Mode + (CameraModeKey() is { } mk ? $" (keyframed: {(mk == 1 ? "Follow cam" : mk == 2 ? "POV" : mk == 3 ? "Drone view" : "Off")})" : " (no camera keyframe before the playhead)")), false, null, 0f);
@@ -4833,7 +4698,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                         var k = SelOrCreate(); EnsureCam(k, tab);
                         k.D.Fx.Remove("Cam/Mode");
                         k.D.Fx[mine] = on; if (on > 0.5f && k.D.Fx.ContainsKey(other)) k.D.Fx[other] = 0; if (on > 0.5f && k.D.Fx.ContainsKey("Cam/DroneOn")) k.D.Fx["Cam/DroneOn"] = 0;
-                        dirty = true; SyncKeyframes();
+                        SyncKeyframes();
                     }));
                     Pick("Off", 0); Pick("On", 1);
                 }));
@@ -4957,7 +4822,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 menu.Button("Next ISO", AC(() => { HankModPack.PhotoCam.IsoI = (HankModPack.PhotoCam.IsoI + 1) % HankModPack.PhotoCam.Isos.Length; HankModPack.PhotoCam.Save(); }));
                 menu.Slider("Focal length shown (mm)", 14f, 200f, GF(() => HankModPack.PhotoCam.Focal), SF(v => { HankModPack.PhotoCam.Focal = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Focal", v); }), 1f, 0);
                 menu.mfh("Battery", GB(() => HankModPack.PhotoCam.Battery), SB(v => { HankModPack.PhotoCam.Battery = v; HankModPack.PhotoCam.Save(); }), false);
-                menu.mfh("Date stamp", GB(() => HankModPack.PhotoCam.DateStamp), SB(v => { HankModPack.PhotoCam.DateStamp = v; HankModPack.PhotoCam.Save(); }), false);
             }), false);
         });
 
@@ -4986,7 +4850,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                                 for (var oi = 0; oi < q.Options.Length; oi++)
                                 {
                                     var idx = oi;
-                                    menu.Button(q.Options[oi], AC(() => { var k = SelOrCreate(); k.D.Fx[q.Label] = idx; dirty = true; fxPreviewUntil = Unity.Time + 1.5f; try { FxWrite(q, idx); PushFx(true); } catch { } SyncKeyframes(); }));
+                                    menu.Button(q.Options[oi], AC(() => { var k = SelOrCreate(); k.D.Fx[q.Label] = idx; fxPreviewUntil = Unity.Time + 1.5f; try { FxWrite(q, idx); PushFx(true); } catch { } SyncKeyframes(); }));
                                 }
                             }), false);
                             continue;
@@ -4994,7 +4858,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                         var step = Math.Max((q.Max - q.Min) / 200f, 0.0001f);
                         menu.Slider(q.Label, q.Min, q.Max,
                             GF(() => Selected() is { } k && k.D.Fx.TryGetValue(q.Label, out var v) ? v : FxRead(q)),
-                            SF(v => { var k = SelOrCreate(); k.D.Fx[q.Label] = v; dirty = true; fxPreviewUntil = Unity.Time + 1.5f; try { FxWrite(q, v); PushFx(); } catch { } SyncKeyframes(); }),
+                            SF(v => { var k = SelOrCreate(); k.D.Fx[q.Label] = v; fxPreviewUntil = Unity.Time + 1.5f; try { FxWrite(q, v); PushFx(); } catch { } SyncKeyframes(); }),
                             step, 0);
                     }
                 });
@@ -5012,11 +4876,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 {
                     if (FxBy(label) is not { } q || q.IsInt) return;
                     menu.Slider(title, q.Min, q.Max, GF(() => Selected() is { } k && k.D.Fx.TryGetValue(q.Label, out var v) ? v : FxRead(q)), SF(v => FxSetKey(q, v)), Math.Max((q.Max - q.Min) / 200f, 0.0001f), 0);
-                }
-                void FSwitch(string label, string title)
-                {
-                    if (FxBy(label) is not { IsInt: true } q) return;
-                    menu.mfh(title, GB(() => (int)Math.Round(Selected() is { } k && k.D.Fx.TryGetValue(q.Label, out var v) ? v : FxRead(q)) != 0), SB(on => FxSetKey(q, on ? 1f : 0f)), false);
                 }
                 menu.Accordion("Lens (the game's lens effect)", AC(() =>
                 {
@@ -5061,7 +4920,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
 
     // ================= the FX timeline under the game's timeline =================
 
-    bool spriteLogged;
     readonly List<nint> strip = new();
     nint stripParent, stripSource, stripHead;
     string stripSig = "";
@@ -5111,29 +4969,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         DropFxLabel();
         foreach (var m in strip) { try { if (!Unity.IsNull(m)) Unity.Destroy(Unity.Call(m, "get_gameObject")); } catch { } }
         strip.Clear(); stripSig = ""; stripParent = 0; stripHead = 0;
-        RestoreBar();
-    }
-
-    // The game's bar is lifted a few pixels so the effect keyframe icons fit between it and the play buttons; put back when the strip goes away.
-    nint barShifted; Vector3 barOrigLocal;
-    unsafe void LiftBar(nint barTr)
-    {
-        if (barShifted == barTr || barTr == 0) return;
-        RestoreBar();
-        try
-        {
-            barOrigLocal = Unity.Call<Vector3>(barTr, "get_localPosition");
-            var up = barOrigLocal; up.Y += gHeightPx * 0.55f / Math.Max(gScale, 0.0001f);
-            Unity.Call(barTr, "set_localPosition", (nint)(&up));
-            barShifted = barTr;
-        }
-        catch { barShifted = 0; }
-    }
-    unsafe void RestoreBar()
-    {
-        if (barShifted == 0) return;
-        try { if (!Unity.IsNull(barShifted)) { var o = barOrigLocal; Unity.Call(barShifted, "set_localPosition", (nint)(&o)); } } catch { }
-        barShifted = 0;
     }
 
     nint MakeMarker(nint parent, Vector3 world, Color color, float height, float width, bool rect = false)
@@ -5169,7 +5004,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         Unity.Call(clone, "set_color", (nint)(&c));
         var off = (byte)0;
         Unity.Call(clone, "set_raycastTarget", (nint)(&off));
-        strip.Add(clone);
+        strip.Add(HankModPack.Pin.Keep(clone));
         return clone;
     }
 
@@ -5248,27 +5083,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         return m;
     }
 
-    /// <summary>Turns a circle image into slice i of n of a pie (radial fill from the top, clockwise).</summary>
-    void MakePie(nint img, int n, int i)
-    {
-        try
-        {
-            var type = 3;       // Image.Type.Filled
-            var method = 4;     // Image.FillMethod.Radial360
-            var origin = 2;     // Radial360 origin: Top
-            var clockwise = (byte)1;
-            var amount = 1f / n;
-            Unity.Call(img, "set_type", (nint)(&type));
-            Unity.Call(img, "set_fillMethod", (nint)(&method));
-            Unity.Call(img, "set_fillOrigin", (nint)(&origin));
-            Unity.Call(img, "set_fillClockwise", (nint)(&clockwise));
-            Unity.Call(img, "set_fillAmount", (nint)(&amount));
-            var rot = new Vector3(0, 0, -i * 360f / n);
-            Unity.Call(Unity.Transform(img), "set_localEulerAngles", (nint)(&rot));
-        }
-        catch (Exception e) { LogOnce("pie", e); }
-    }
-
     // Bulb colours of the FX timeline: one per light, shown under the round keyframe icon.
     static readonly (string Name, Color C)[] BulbColors =
     {
@@ -5277,18 +5091,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         ("Map Lights", new Color(1f, 0.55f, 0.1f, 1f)),
         ("Free Light", new Color(0.55f, 1f, 0.45f, 1f)),
     };
-    /// <summary>The bulbs of a keyframe: one per light that has values in it (a Free Light gets one bulb each).</summary>
-    static List<Color> BulbsOf(KfData d)
-    {
-        var res = new List<Color>(); var free = new HashSet<string>(); var seen = new HashSet<string>();
-        foreach (var l in d.Fx.Keys)
-        {
-            if (l.StartsWith("Free/")) { var pr = l.Split('/'); if (pr.Length > 1 && free.Add(pr[1])) res.Add(BulbColors[3].C); continue; }
-            string? name = l.StartsWith("Lamp/") ? "Cam Lamp" : l.StartsWith("Env/") ? LampNames.FirstOrDefault(n => l.StartsWith("Env/" + n)) : null;
-            if (name != null && seen.Add(name)) res.Add(BulbColors.First(b => b.Name == name).C);
-        }
-        return res;
-    }
 
     // ---------------------------------------------------------------- Effects of a keyframe: one picture each (stacked above the FX timeline)
     sealed record Eff(string Id, string Tab, string Sub, string Kind, Color C, Func<string, bool> Owns, bool Time = false, bool Shake = false);
@@ -5320,6 +5122,19 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     }
 
     static Color TabCol(string tab) => TabColors.First(t => t.Tab == tab).C;
+
+    /// <summary>The ids of the effects of a keyframe, kept as long as its content is the same (asked for every keyframe, every frame, by the timeline).</summary>
+    static string EffectIds(KfData d)
+    {
+        var h = new HashCode(); h.Add(d.Tod); h.Add(d.ShakeOn); h.Add(d.Fx.Count);
+        foreach (var (l, v) in d.Fx) { h.Add(l); h.Add(v > 0.5f); }   // EffectsOf only looks at the names, and at whether some of the values are on
+        var hash = h.ToHashCode();
+        var c = effectIds.GetOrCreateValue(d);
+        if (c.Ids is null || c.Hash != hash) { c.Hash = hash; c.Ids = string.Join(",", EffectsOf(d).Select(e => e.Id)); }
+        return c.Ids;
+    }
+    sealed class IdCache { public int Hash; public string? Ids; }
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<KfData, IdCache> effectIds = new();
 
     /// <summary>The effects a keyframe holds, in the order of the effects window (Weather first, then the other tabs, Lights last).</summary>
     static List<Eff> EffectsOf(KfData d)
@@ -5376,7 +5191,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (e.Shake) { dst.D.ShakeOn = true; dst.D.Shake = src.D.Shake; dst.D.Hz = src.D.Hz; dst.D.RotPct = src.D.RotPct; dst.D.PosPct = src.D.PosPct; dst.D.RollPct = src.D.RollPct; dst.D.Smoothness = src.D.Smoothness; src.D.ShakeOn = false; src.D.Shake = 0; }
         foreach (var l in src.D.Fx.Keys.Where(e.Owns).ToList()) { dst.D.Fx[l] = src.D.Fx[l]; src.D.Fx.Remove(l); }
         if (TabMask(src.D) == 0) keys.Remove(src);
-        dirty = true; previewTod = -1; previewShake = null; fxPreviewUntil = 0;
+        previewTod = -1; previewShake = null; fxPreviewUntil = 0;
         SyncKeyframes();
         SeekFrame(frame);
         if (moveLogs++ < 10) Log($"TLFX: effect '{e.Id}' moved to frame {frame}");
@@ -5389,7 +5204,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         if (e.Shake) { k.D.ShakeOn = false; k.D.Shake = 0; }
         foreach (var l in k.D.Fx.Keys.Where(e.Owns).ToList()) k.D.Fx.Remove(l);
         if (TabMask(k.D) == 0) keys.Remove(k);
-        dirty = true; previewTod = -1; previewShake = null; fxPreviewUntil = 0;
+        previewTod = -1; previewShake = null; fxPreviewUntil = 0;
         SyncKeyframes();
         Log($"TLFX: effect '{e.Id}' removed from frame {k.Frame}");
     }
@@ -5402,7 +5217,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         const int N = 64;
         var tex = global::HankModPack.HudArt.MakeTexture(FxIcons.Raster(kind, c.R, c.G, c.B, N), N, N);
         var sprite = Jibbers.Interop.UnityEngine.Sprite.Create(new Jibbers.Interop.UnityEngine.Texture2D(tex), new Rect(0, 0, N, N), new Vector2(0.5f, 0.5f), 100f);
-        iconSprites[key] = sprite.Ptr;
+        iconSprites[key] = HankModPack.Pin.Keep(sprite.Ptr);
         return sprite.Ptr;
     }
     unsafe void MakeIcon(nint parent, Vector3 world, string kind, Color color, float sizePx)
@@ -5424,9 +5239,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         const int N = 96;
         if (bulbData == null)
         {
-            using var st = typeof(TimelineFxMod).Assembly.GetManifestResourceStream("HankModPack.bulb.bin");
-            if (st == null) return 0;
-            using var ms = new MemoryStream(); st.CopyTo(ms); bulbData = ms.ToArray();
+            bulbData = HankModPack.Res.Bytes("HankModPack.bulb.bin"); if (bulbData == null) return 0;
         }
         var rgba = new byte[N * N * 4];
         for (var py = 0; py < N; py++)
@@ -5440,7 +5253,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             }
         var tex = global::HankModPack.HudArt.MakeTexture(rgba, N, N);
         var sprite = Jibbers.Interop.UnityEngine.Sprite.Create(new Jibbers.Interop.UnityEngine.Texture2D(tex), new Rect(0, 0, N, N), new Vector2(0.5f, 0.5f), 100f);
-        bulbSprites[key] = sprite.Ptr;
+        bulbSprites[key] = HankModPack.Pin.Keep(sprite.Ptr);
         return sprite.Ptr;
     }
     /// <summary>A bulb picture centred at the position, size in pixels.</summary>
@@ -5457,7 +5270,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
     HankModPack.QuickMenuOverlay? fxView, fxHint; bool fxHintOn; string fxWinSig = "";
     int fxOff; const int FxVisible = 12;
     int fxHeldV; long fxNextV; bool fxBackPrev, fxEPrev, fxKeyboardMode; float fxMouseX, fxMouseY;
-    int fxSel, fxTab, fxDragRow = -1; bool fxInTab, fxEdit, fxOpen, fxLtPrev, fxRtPrev, fxR3Prev, fxMuted;
+    int fxSel, fxTab, fxDragRow = -1; bool fxInTab, fxEdit, fxOpen, fxLtPrev, fxRtPrev, fxMuted;
     // Standalone mode: the effects window opened without any game keyframe panel (RT over the FX timeline when no keyframe panel is open, or a click on the FX timeline); the FX timeline can then be scrubbed and its keyframes selected.
     bool fxStandalone, fxStandaloneReq, stripScrub, aWas, aMoved;
     FxKey? dragKey; float dragFromX;
@@ -5525,6 +5338,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             press.HasFlag(PadButton.A), press.HasFlag(PadButton.B), press.HasFlag(PadButton.X), press.HasFlag(PadButton.Y), press.HasFlag(PadButton.RightStick), press.HasFlag(PadButton.LeftStick));
     }
 
+    (bool, bool, bool, HankModPack.PadStyle, string?, string) fxHintKey; long fxHintNext;
     void FxWindow()
     {
         // Shown only while one of the game's "Keyframe #N" panels is open (that is, once a keyframe is clicked), and opened with L2.
@@ -5564,6 +5378,9 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 fxHint ??= new HankModPack.QuickMenuOverlay();
                 fxHint.RightSide = true; fxHint.Compact = true;
                 var st = HankModPack.LookAroundMod.IconStyleNow();
+                var hintKey = (padFocus, fxKeyboardMode, panelOpen, st, HankModPack.HankHudMod.Instance?.CurrentLook?.Name, HankModPack.HankFonts.Current);
+                if (fxHintOn && hintKey == fxHintKey && Environment.TickCount64 < fxHintNext) return;   // same window as last frame: it is only checked a few times a second
+                fxHintKey = hintKey; fxHintNext = Environment.TickCount64 + 250;
                 var P = HankModPack.PadBtn.A;
                 var hintRows = padFocus
                     ? new List<HankModPack.QuickMenuOverlay.Row>
@@ -5594,7 +5411,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             => new(label, cur.ToString(dec == 0 ? "0" : "0." + new string('#', dec), inv), max > min ? Math.Clamp((cur - min) / (max - min), 0, 1) : 0, mod,
                 (d, m) => set(Math.Clamp(cur + d * step * m, min, max)), reset, null, f => set(min + f * (max - min)));
         // A change made in the window always leaves a keyframe at the playhead (the camera and Alpine Vision settings have no data of their own in it).
-        void KfMark() { SelOrCreate(); dirty = true; SyncKeyframes(); }
+        void KfMark() { SelOrCreate(); SyncKeyframes(); }
         List<WRow> EnvWinRows(string group)
         {
             var res = new List<WRow>();
@@ -5622,7 +5439,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             WRow Sky(string label, string key, float min, float max, float step, int dec, Func<Jibbers.Interop.Game.EnvironmentManager, float> live)
             {
                 var v = Selected() is { } k && k.D.Fx.TryGetValue(key, out var kv) ? kv : EvalSky(key) ?? (EnvManager.First() is { } e ? live(e.Raw) : 0f);
-                return Sl(label, v, min, max, step, dec, EvalSky(key) != null, nv => { var kk = SelOrCreate(); kk.D.Fx[key] = nv; dirty = true; SyncKeyframes(); });
+                return Sl(label, v, min, max, step, dec, EvalSky(key) != null, nv => { var kk = SelOrCreate(); kk.D.Fx[key] = nv; SyncKeyframes(); });
             }
             EnvEnsure();
             // Two levels: the section lists its sub-tabs; one is opened by clicking (or A) and shows its options.
@@ -5745,7 +5562,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                         return Sl(d.Label, (float)rcm.GetDouble(d.Key), d.Min, d.Max, d.Step, d.Dec, false, v => { rcm.Set(d.Key, v); KfMark(); });
                     var label = "Cam/" + ck; var tab = d.Key.StartsWith("pov_") ? "POV" : "Follow cam";
                     var cur = Selected() is { } sk && sk.D.Fx.TryGetValue(label, out var sv) ? sv : (EvalSky(label) ?? (float)rcm.GetDouble(d.Key));
-                    return Sl(d.Label, cur, d.Min, d.Max, d.Step, d.Dec, false, v => { var k = SelOrCreate(); EnsureCam(k, tab); k.D.Fx[label] = v; dirty = true; SyncKeyframes(); });
+                    return Sl(d.Label, cur, d.Min, d.Max, d.Step, d.Dec, false, v => { var k = SelOrCreate(); EnsureCam(k, tab); k.D.Fx[label] = v; SyncKeyframes(); });
                 }).ToList();
             WRow Ch(string label, string key, params string[] opts)
             {
@@ -5814,7 +5631,6 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 Btn("Next ISO", "", () => { HankModPack.PhotoCam.IsoI = (HankModPack.PhotoCam.IsoI + 1) % HankModPack.PhotoCam.Isos.Length; HankModPack.PhotoCam.Save(); }),
                 Sl("Focal length shown (mm)", HankModPack.PhotoCam.Focal, 14f, 200f, 1f, 0, false, v => { HankModPack.PhotoCam.Focal = v; HankModPack.PhotoCam.Save(); PhotoWrite("Photo/Focal", v); }),
                 Sw("Battery", HankModPack.PhotoCam.Battery, v => { HankModPack.PhotoCam.Battery = v; HankModPack.PhotoCam.Save(); }),
-                Sw("Date stamp", HankModPack.PhotoCam.DateStamp, v => { HankModPack.PhotoCam.DateStamp = v; HankModPack.PhotoCam.Save(); }),
             };
             if (pc != null)
             {
@@ -5888,7 +5704,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
                 void Set(float nv)
                 {
                     nv = Math.Clamp(nv, p.Min, p.Max); if (p.IsInt) nv = MathF.Round(nv);
-                    var k = SelOrCreate(); k.D.Fx[p.Label] = nv; dirty = true; fxPreviewUntil = Unity.Time + 1.5f;
+                    var k = SelOrCreate(); k.D.Fx[p.Label] = nv; fxPreviewUntil = Unity.Time + 1.5f;
                     try { FxWrite(p, nv); PushFx(p.IsInt); } catch { }
                     SyncKeyframes();
                 }
@@ -6133,11 +5949,11 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         ReadFullFrames(new TrimHandleRef(rec.trimEndHandle.Ptr == 0 ? 0 : rec.trimEndHandle.circle));
         var barTr = Unity.Transform(handle.bar);
         if (barTr != stripParent) ClearStrip();
-        stripParent = barTr; stripSource = handle.circle;
+        stripParent = HankModPack.Pin.Keep(barTr); stripSource = handle.circle;
 
         var total = Math.Max(TotalFrames(), 1);
         var sel = Selected();
-        var sig = FxLabelColorKey() + ";" + string.Join(";", keys.Select(k => $"{k.Frame}:{string.Join(",", EffectsOf(k.D).Select(e => e.Id))}")) + $"|{sel?.Frame}|{total}|{fullFrames:0}|{StripY}|{screenH:0}|{gCenterX:0}|{gCenterY:0}|{gWidthPx:0}|{gScale:0.###}|f{(FxFocused() ? 1 : 0)}|L{(padFocus ? padLevel : -1)}";
+        var sig = FxLabelColorKey() + ";" + string.Join(";", keys.Select(k => $"{k.Frame}:{EffectIds(k.D)}")) + $"|{sel?.Frame}|{total}|{fullFrames:0}|{StripY}|{screenH:0}|{gCenterX:0}|{gCenterY:0}|{gWidthPx:0}|{gScale:0.###}|f{(FxFocused() ? 1 : 0)}|L{(padFocus ? padLevel : -1)}";
         if (sig == stripSig && strip.Count > 0)
         {
             MoveHead(total);
@@ -6227,7 +6043,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             var del = bar.bdzh;
             if (del == 0) return false;
             var inv = Il2Cpp.ClassOf(del).Methods.FirstOrDefault(m => m.Name == "Invoke" && m.ParameterCount == 1);
-            if (inv == null) return false;
+            if (inv.IsNull) return false;
             inv.Invoke(del, (nint)(&f));
             try { bar.lrt(f); } catch { }
             return true;
@@ -6294,7 +6110,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
             for (var i = 0; i < 10 && t != 0 && !Unity.IsNull(t); i++)
             {
                 var c = Unity.GetComponent(Unity.Call(t, "get_gameObject"), Unity.Class("UnityEngine.Canvas"));
-                if (c != 0) { stripCanvas = c; break; }
+                if (c != 0) { stripCanvas = HankModPack.Pin.Keep(c); break; }
                 t = Unity.Call(t, "get_parent");
             }
         }
@@ -6348,7 +6164,7 @@ public sealed unsafe class TimelineFxMod : HankModPack.PackPart
         var max = Math.Max(TotalFrames() - 1, 0);
         frame = Math.Clamp(frame, 0, max);
         if (frame == k.Frame || keys.Any(o => o != k && o.Frame == frame)) return;
-        k.Frame = frame; dirty = true; SyncKeyframes();
+        k.Frame = frame; SyncKeyframes();
         if (moveLogs++ < 10) Log($"TLFX: effect keyframe moved to frame {frame}");
         SeekDrag(frame);
     }

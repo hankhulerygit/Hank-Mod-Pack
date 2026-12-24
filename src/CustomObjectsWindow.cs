@@ -22,7 +22,7 @@ public sealed unsafe partial class LookAroundMod
     int WheelOver() => global::HankModPack.Pointer.Position(out var wx, out var wy) && overlay.Over(wx, wy) ? global::HankModPack.Pointer.Scroll() : 0;
     int mouseRow = -1; long mouseSince, mouseNext;
 
-    int pkCat, pkObj; bool pkYPrev; PadButton pkPrev; bool pkInit;
+    int pkCat, pkObj; PadButton pkPrev; bool pkInit;
     /// <summary>D-pad down + Triangle: straight into the placer (free camera, the first object in hand as a live preview).</summary>
     void OpenCustom()
     {
@@ -174,8 +174,8 @@ public sealed unsafe partial class LookAroundMod
     }
 
     // ---- the edit window of a placed object (R2 on the aimed one): model, size and light, like the replay editor's lights
-    int custFirst, custShown = 10; int custRowDir; long custRowNext; int attachPick; bool custEdit; int custRow, custPreset; float custRepeat; PadButton custEditPrev; bool custEditInit;
-    void OpenCustomEdit() { Store.StashHand(); overlay.RightSide = false; custEdit = true; global::HankModPack.CustomObjectsStore.EditShown = true; custTab = 0; custRow = 0; custEditInit = false; custRepeat = 0; Log("custom objects: edit window"); }
+    int custFirst, custShown = 10; int custRowDir; long custRowNext; int attachPick; bool custEdit; int custRow, custPreset; PadButton custEditPrev; bool custEditInit;
+    void OpenCustomEdit() { Store.StashHand(); overlay.RightSide = false; custEdit = true; global::HankModPack.CustomObjectsStore.EditShown = true; custTab = 0; custRow = 0; custEditInit = false; Log("custom objects: edit window"); }
 
     sealed record ERow(string L, string V, Action<int, float>? Adj, Action? Press);
     float cpYaw; (float, float) cpBlink; string cpSrc = ""; float cpSize = 1; bool cpHidden; (bool, bool, int, float, float, float, float, float, float, float, int, float, float, float, float, int) cpLight;

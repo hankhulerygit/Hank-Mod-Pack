@@ -14,7 +14,6 @@ public sealed unsafe partial class LookAroundMod
     bool modsOpen, modsInit, modsMuted;
     int modsSel, modsTop;
     PadButton modsPrev;
-    long modsNextRepeat;
     List<JibbersMod> modsList = new();
     const int ModsWindow = 9;
     static readonly HashSet<string> ModsLocked = new() { "quick_menu", "free_look" };   // switching these off would close the window for good
@@ -35,7 +34,8 @@ public sealed unsafe partial class LookAroundMod
     void OpenMods()
     {
         Log("mods window: open");
-        menuOpen = false; lingerEnd = 0; ReleaseSticky();
+        menuOpen = false; lingerEnd = 0;
+ ReleaseSticky();
         overlay.Hide();
         Stop("mods");
         needRelease = true;

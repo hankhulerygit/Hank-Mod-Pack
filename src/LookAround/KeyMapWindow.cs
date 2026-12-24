@@ -14,7 +14,6 @@ public sealed unsafe partial class LookAroundMod
         ("HUD on / off", "menu_hud", 0), ("Custom lights on / off", "menu_lights", 0), ("HUD theme: previous", "menu_hud_prev", 0), ("HUD theme: next", "menu_hud_next", 0),
         ("Fun on / off", "menu_fun", 0), ("Mod trick banners on / off", "menu_overlay", 0), ("Banner sound on / off", "menu_mute", 0), ("Input visualizer on / off", "menu_padov", 0), ("Themes (theme window)", "menu_themes", 0),
         };
-    static readonly string[] KeyChoices = { "None", "A / Cross", "B / Circle", "X / Square", "Y / Triangle", "LB / L1", "RB / R1", "LT / L2", "RT / R2", "LSB / L3", "RSB / R3", "View / Share", "Menu / Options" };
 
     /// <summary>What an action has now: "Key: F6" for a keyboard key, otherwise its pad button.</summary>
     static string CurrentOf(QuickMenuMod? q, int row)
@@ -29,17 +28,4 @@ public sealed unsafe partial class LookAroundMod
         Log($"quick menu: '{KeyActions[row].Label}' -> {value}");
     }
 
-    void CycleKey(int row, int dir)
-    {
-        var cur = CurrentOf(QuickMenuMod.Instance, row);
-        var i = Math.Max(0, Array.IndexOf(KeyChoices, cur));
-        SetKey(row, KeyChoices[((i + dir) % KeyChoices.Length + KeyChoices.Length) % KeyChoices.Length]);
-    }
-
-    static string? NameOf(PadButton b) => b switch
-    {
-        PadButton.A => "A / Cross", PadButton.B => "B / Circle", PadButton.X => "X / Square", PadButton.Y => "Y / Triangle",
-        PadButton.LeftShoulder => "LB / L1", PadButton.RightShoulder => "RB / R1", PadButton.LeftStick => "LSB / L3", PadButton.RightStick => "RSB / R3",
-        PadButton.Back => "View / Share", PadButton.Start => "Menu / Options", _ => null,
-    };
 }

@@ -7,7 +7,7 @@ internal static class OverlayCanvas
 {
     // ---- F1 in the replay editor hides the game's overlay: the pack's own windows follow it (the messages stay)
     static readonly List<(nint Go, nint Canvas, string Name)> live = new();
-    static bool hidden, f1Prev;
+    static bool hidden, f1Prev, applied; static int checkIn;
     /// <summary>True while the pack's overlays are hidden by F1 (replay editor only).</summary>
     public static bool Hidden => hidden;
     /// <summary>Every frame: F1 flips the hiding in the replay editor; it ends with the replay.</summary>
@@ -18,6 +18,8 @@ internal static class OverlayCanvas
             var f1 = Input.IsDown(Key.F1); var edge = f1 && !f1Prev; f1Prev = f1;
             var inRep = global::TimelineFx.TimelineFxMod.InReplayNow;
             if (!inRep) hidden = false; else if (edge) hidden = !hidden;
+            if (hidden == applied && checkIn-- > 0) return;   // nothing to change: a look at the list now and then, to forget the closed windows
+            checkIn = 60; applied = hidden;
             for (var i = live.Count - 1; i >= 0; i--)
             {
                 var (go, cv, name) = live[i];
@@ -37,7 +39,7 @@ internal static class OverlayCanvas
         try
         {
             var canvas = root.AddComponent("UnityEngine.Canvas");
-            live.Add((root.Target, canvas, name));
+            live.Add((global::HankModPack.Pin.Keep(root.Target), global::HankModPack.Pin.Keep(canvas), name));
             if (hidden && !name.Contains("Toast")) { unsafe { var off = (byte)0; Unity.Call(canvas, "set_enabled", (nint)(&off)); } }
             UnityProperties.Set(canvas, "set_renderMode", 0); // ScreenSpaceOverlay
             if (worldCamera != 0 && !Unity.IsNull(worldCamera))

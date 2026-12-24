@@ -65,7 +65,7 @@ public sealed unsafe class PadOverlayMod : PackPart
     {
         public Part Part = null!; public GameRef Raw = null!, Rect = null!;
         public float X, Y, W, H;                       // top-left inside the base picture, scaled
-        public Rgba LastColor; public float LastA = -1, LastX = float.NaN, LastY = float.NaN, LastF = -1;
+        public float LastA = -1, LastX = float.NaN, LastY = float.NaN, LastF = -1;
         public bool Lit;
     }
 
@@ -78,7 +78,7 @@ public sealed unsafe class PadOverlayMod : PackPart
     float k = 1, opacity = 1;
     bool padMode;
     Pal pal = White();
-    long lastTry, nextScan, lastFrame;
+    long lastTry, nextScan;
 
     UiVisibility ui = new();
     GameRef? gameRoot;
@@ -174,7 +174,7 @@ public sealed unsafe class PadOverlayMod : PackPart
                 .Concat(Jibbers.Interop.Game.InputStickVisualizer.Live().Select(x => x.Ptr)).Where(p => p != 0 && !Unity.IsNull(p)).ToList();
             visTr.Clear();
             if (all.Count == 0) { if (!gameLogged) { Log("Controller overlay: no game input display found yet (it is looked for every second)"); gameLogged = true; } return; }
-            visTr.AddRange(all.Select(Unity.Transform).Where(t => t != 0));
+            visTr.AddRange(all.Select(Unity.Transform).Where(t => t != 0).Select(Pin.Keep));
             List<nint> Chain(nint obj)
             {
                 var l = new List<nint>(); var tr = Unity.Transform(obj);
@@ -243,7 +243,7 @@ public sealed unsafe class PadOverlayMod : PackPart
             var gateOpen = LoadGate.Open;
             if (!gateOpen) want = false;   // not over the loading screen
             if (want != diagWant || gateOpen != diagGate) { diagWant = want; diagGate = gateOpen; Log($"Controller overlay: want={want} (gate open={gateOpen}, manual={over}, mode={ShowMode}, game display on={on}, root={(root is null ? "none" : "built")})"); }
-            if (InReplayNow && Environment.TickCount64 > nextReplayDiag) { nextReplayDiag = Environment.TickCount64 + 3000; Log($"Controller overlay (replay): want={want} replayOn={replayOn} over={over} showMode={ShowMode} loaded={LoadGate.Open} root={(root is null ? "none" : rootShown ? "shown" : "hidden")} position={EffPosition} size={EffScale} colours={EffColors}"); }
+            if (InReplayNow && Environment.TickCount64 > nextReplayDiag) { nextReplayDiag = Environment.TickCount64 + 15000; Log($"Controller overlay (replay): want={want} replayOn={replayOn} over={over} showMode={ShowMode} loaded={LoadGate.Open} root={(root is null ? "none" : rootShown ? "shown" : "hidden")} position={EffPosition} size={EffScale} colours={EffColors}"); }
             if (!InReplayNow) lastWant = want;
             if (!want) { if (root is not null) ShowRoot(false); return; }
 
@@ -530,12 +530,6 @@ public sealed unsafe class PadOverlayMod : PackPart
     };
 
     static Rgba Mix(Rgba a, Rgba b, float t) => new(a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t, 1f);
-
-    Rgba CapColor()
-    {
-        var s = pal.Stick; var b = pal.Body;
-        return new Rgba(s.R * s.A + b.R * (1 - s.A), s.G * s.A + b.G * (1 - s.A), s.B * s.A + b.B * (1 - s.A), 1f);
-    }
 
     static Color C(Rgba c, float aMul = 1f) => new(c.R, c.G, c.B, c.A * aMul);
 

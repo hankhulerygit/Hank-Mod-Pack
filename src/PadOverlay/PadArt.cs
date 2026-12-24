@@ -145,11 +145,6 @@ internal static class PadArt
         return MathF.Sqrt((x - px) * (x - px) + (y - py) * (y - py)) - w / 2;
     }
     static float Ring(float sd, float w) => MathF.Abs(sd + w / 2) - w / 2;     // outline of any shape, drawn inside
-    static float SMin(float a, float b, float k)
-    {
-        var h = Math.Clamp(0.5f + 0.5f * (b - a) / k, 0f, 1f);
-        return b + (a - b) * h - k * h * (1 - h);
-    }
 
     // ---------------------------------------------------------------- A controller
 

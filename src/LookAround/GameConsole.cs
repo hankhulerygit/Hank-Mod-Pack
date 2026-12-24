@@ -20,7 +20,7 @@ static unsafe class GameConsole
     public static string Problem { get; private set; } = "";
 
     // Whether the console is open: its text field has the focus (read at most every 0.2 s; false when anything can not be read).
-    static float openAt = -9f; static bool openVal; static Il2CppField inputFld; static nint inputConsole;
+    static float openAt = -9f; static bool openVal; static Il2CppField inputFld; static nint inputConsole, openConsole; static float openFindAt;
     public static bool IsOpen
     {
         get
@@ -29,7 +29,12 @@ static unsafe class GameConsole
             openAt = t; openVal = false;
             try
             {
-                var c = Jibbers.Interop.Game.Console.Live().Select(x => x.Ptr).FirstOrDefault();
+                if (openConsole == 0 || Unity.IsNull(openConsole))
+                {   // looked for again only when it is gone (a search through the scene)
+                    openConsole = 0; if (t < openFindAt && openFindAt - t <= 1f) return false;
+                    openFindAt = t + 1f; openConsole = Pin.Keep(Jibbers.Interop.Game.Console.Live().Select(x => x.Ptr).FirstOrDefault());
+                }
+                var c = openConsole;
                 if (c == 0 || Unity.IsNull(c)) return false;
                 if (inputFld.IsNull || inputConsole != c)
                 {
@@ -114,7 +119,7 @@ static unsafe class GameConsole
         commandsField = completionField = commandListField = bindsField = keysField = default;
         try
         {
-            console = Jibbers.Interop.Game.Console.Live().Select(c => c.Ptr).FirstOrDefault();
+            console = Pin.Keep(Jibbers.Interop.Game.Console.Live().Select(c => c.Ptr).FirstOrDefault());
             var k = Il2Cpp.Class("Assembly-CSharp.dll", "", "Console");
             if (console == 0 || k.IsNull) { Problem = "The game's console was not found."; log("binds: " + Problem); probed = false; return; }
             var keep = new List<GameRef>();

@@ -257,7 +257,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
     public float PovBoost { get => PlayVal("pov_boost", _povBoost); private set => _povBoost = value; }
     float _povBoost = 0;
 
-    [Toggle("Hide the rider's head and helmet", true, Key = "pov_hide", Section = "POV", Tooltip = "Hides what hangs on the head bone (head, helmet, goggles) so it does not block the view.")]
+    [Toggle("Hide the rider's head and helmet", true, Key = "pov_hide", Section = "POV", Tooltip = "Hides the head and what is on it (helmet, hat, goggles, hair, beard) so it does not block the view.")]
     public bool PovHideHead { get => PlayVal("pov_hide", _povHideHead); private set => _povHideHead = value; }
     bool _povHideHead = true;
 
@@ -270,7 +270,6 @@ public sealed unsafe class ReplayCameraMod : PackPart
     nint camCache;
     GameRef? cameraRoot, followRoot;
     GameRef? headRef;
-    nint headCache;
     GameRef? lampRef;
     float nextHeadScan;
     nint followSelf;
@@ -299,7 +298,6 @@ public sealed unsafe class ReplayCameraMod : PackPart
     // restore info
     float origFov = -1, origNear = -1;
     readonly List<(GameRef R, bool Was)> hidden = new();
-    float lastScale;
 
     public override void OnLoad()
     {
@@ -497,7 +495,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
         camPos = lookPt = prevFocus = null;
         povF = povU = null;
         vel = new Vector3(0, 0, 0);
-        headRef?.Dispose(); headRef = null; headCache = 0;
+        headRef?.Dispose(); headRef = null;
         lampRef?.Dispose(); lampRef = null;
         camCache = 0;
         cameraRoot?.Dispose(); cameraRoot = null;
@@ -603,7 +601,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
 
         var cam = ResolveCamera();
         if (cam == 0) return;
-        PhotoCam.ViewCam = cam;
+        PhotoCam.ViewCam = Pin.Scene(cam);
 
         var frame = FrameCount;
         if (frame != lastFrame)
@@ -1266,13 +1264,6 @@ public sealed unsafe class ReplayCameraMod : PackPart
         return n;
     }
 
-    static Vector3 RotY(Vector3 v, float deg)
-    {
-        var a = deg * MathF.PI / 180;
-        var c = MathF.Cos(a); var s = MathF.Sin(a);
-        return new Vector3(v.X * c + v.Z * s, v.Y, -v.X * s + v.Z * c);
-    }
-
     /// <summary>Per-frame blend factor of the stabilizer: a time constant of 0.6 s x stab squared (100 % = a 0.6 s lag, so the view still follows the body).</summary>
     float StabK(float dt) { var st = Math.Clamp(K("PovStab", PovStab) / 100f, 0, 1); var tau = MathF.Max(0.6f * st * st, 0.01f); return 1 - MathF.Exp(-dt / tau); }
 
@@ -1448,37 +1439,98 @@ public sealed unsafe class ReplayCameraMod : PackPart
 
     // ---------------------------------------------------------------- Hide / restore
 
+    /// <summary>
+    /// Hides everything that belongs to the head of the rider filmed in POV: what hangs on the head bone (helmet, hat, goggles, headlamp) and the parts of the character that are
+    /// not under it but follow it (hair, beard, eyes, eyebrows, lashes: skinned meshes next to the body). Which ones exist depends on how each player dressed his rider.
+    /// </summary>
     void HideHead(nint head)
     {
-        if (hidden.Count > 0 && hidden.All(h => !Unity.IsNull(h.R.Target)))
-        {
-            ReapplyHidden();
-            // Hats, hair, helmets and other skins can appear (or be switched back on) after the first pass: look again about twice a second.
-            if (Environment.TickCount64 >= nextHiddenScan)
-            {
-                nextHiddenScan = Environment.TickCount64 + 500;
-                var offNow = (byte)0;
-                foreach (var r in Unity.GetComponentsInChildren(head, Unity.Class("UnityEngine.Renderer"), true))
-                {
-                    if (Unity.IsNull(r) || Unity.Call<byte>(r, "get_enabled") == 0) continue;
-                    hidden.Add((new GameRef(r), true));
-                    Unity.Call(r, "set_enabled", (nint)(&offNow));
-                }
-            }
-            return;
-        }
-        ShowHead();
-        var off = (byte)0;
+        var first = hiddenFor != head || hidden.Any(h => Unity.IsNull(h.R.Target));
+        if (first) { ShowHead(); hiddenFor = head; nextHiddenScan = 0; restEyes = null; }
+        ReapplyHidden();
+        // Hats, hair, helmets and other skins can appear (or be switched back on) after the first pass: look again about twice a second.
+        if (Environment.TickCount64 < nextHiddenScan) return;
+        nextHiddenScan = Environment.TickCount64 + 500;
         foreach (var r in Unity.GetComponentsInChildren(head, Unity.Class("UnityEngine.Renderer"), true))
         {
             if (Unity.IsNull(r)) continue;
-            hidden.Add((new GameRef(r), Unity.Call<byte>(r, "get_enabled") != 0));
-            Unity.Call(r, "set_enabled", (nint)(&off));
+            var on = Unity.Call<byte>(r, "get_enabled") != 0;
+            if (on || first) HideOne(r, on);
         }
-        if (hidden.Count != lastHiddenLog) { lastHiddenLog = hidden.Count; Log($"replay camera: {hidden.Count} head renderer(s) hidden"); }
+        try { HideHeadParts(head); } catch (Exception e) { if (logged.Add("headparts")) Log("replay camera: parts of the head: " + e.Message); }
+        if (hidden.Count == lastHiddenLog && !first) return;
+        lastHiddenLog = hidden.Count;
+        var names = hidden.Where(h => h.Was).Select(h => Unity.Name(h.R.Target)).Distinct().ToList();
+        var text = $"replay camera: {hidden.Count} head renderer(s) hidden: {string.Join(", ", names)}" + (aroundHead.Count > 0 ? $" | still shown around the head: {string.Join(", ", aroundHead)}" : "");
+        if (text != lastHiddenText) { lastHiddenText = text; Log(text); }
     }
+    nint hiddenFor; string lastHiddenText = ""; readonly SortedSet<string> aroundHead = new();
     int lastHiddenLog = -1;
     long nextHiddenScan;
+
+    void HideOne(nint r, bool was)
+    {
+        var off = (byte)0;
+        hidden.Add((new GameRef(r), was));
+        Unity.Call(r, "set_enabled", (nint)(&off));
+    }
+
+    /// <summary>The parts of the head that are not under the head bone. Only those of this rider (their skeleton holds this head): in a session, the other riders keep theirs.</summary>
+    void HideHeadParts(nint head)
+    {
+        var root = Unity.Call(head, "get_root"); if (root == 0 || Unity.IsNull(root)) return;
+        var skinned = Unity.Class("UnityEngine.SkinnedMeshRenderer");
+        var headPos = Unity.Position(head);
+        var hips = HipsOf(head);
+        var parts = new List<(nint R, string Name, bool Named, bool Skinned, Bounds Box)>();
+        foreach (var r in Unity.GetComponentsInChildren(root, Unity.Class("UnityEngine.Renderer"), false))   // the active objects only
+        {
+            if (Unity.IsNull(r) || Unity.Call<byte>(r, "get_enabled") == 0) continue;
+            var skin = skinned.IsAssignableFrom(Il2Cpp.ClassOf(r));
+            nint bone = 0;
+            if (skin)
+            {
+                bone = Unity.Call(r, "get_rootBone");
+                if (bone == 0 || Unity.IsNull(bone) || Unity.Call<byte>(head, "IsChildOf", bone) == 0) continue;
+            }
+            else if (hips == 0 || Unity.Call<byte>(Unity.Transform(r), "IsChildOf", hips) == 0) continue;
+            var name = Unity.Name(r);
+            parts.Add((r, name, bone == head || IsHeadName(name), skin, skin ? Unity.Call<Bounds>(r, "get_localBounds") : default));
+        }
+        // Parts with an unknown name: a small mesh that covers the eyes is on the head too (the sizes are those of the model at rest, in the same space for all of them).
+        var skins = parts.Where(p => p.Skinned).ToList();
+        static float Size(Bounds b) => 2 * MathF.Max(b.Extents.X, MathF.Max(b.Extents.Y, b.Extents.Z));
+        var body = skins.Count > 0 ? skins.Max(p => Size(p.Box)) : 0f;
+        Vector3? eyes = skins.Where(p => p.Name.StartsWith("Eyes", StringComparison.OrdinalIgnoreCase)).Select(p => (Vector3?)p.Box.Center).FirstOrDefault() ?? restEyes;
+        if (eyes is { }) restEyes = eyes;
+        aroundHead.Clear();
+        foreach (var p in parts)
+        {
+            var d = eyes is { } e ? Sub(p.Box.Center, e) : default; var m = body * 0.05f;
+            var covers = p.Skinned && eyes is { } && body > 0 && Size(p.Box) < body * 0.45f
+                && MathF.Abs(d.X) <= p.Box.Extents.X + m && MathF.Abs(d.Y) <= p.Box.Extents.Y + m && MathF.Abs(d.Z) <= p.Box.Extents.Z + m;
+            if (p.Named || covers) { HideOne(p.R, true); continue; }
+            var w = Unity.Call<Bounds>(p.R, "get_bounds"); var o = Sub(w.Center, headPos);
+            if (MathF.Abs(o.X) <= w.Extents.X && MathF.Abs(o.Y) <= w.Extents.Y && MathF.Abs(o.Z) <= w.Extents.Z) aroundHead.Add(p.Name);
+        }
+    }
+    Vector3? restEyes;
+
+    static nint HipsOf(nint t)
+    {
+        for (var i = 0; i < 40 && t != 0 && !Unity.IsNull(t); i++, t = Unity.Call(t, "get_parent")) if (Unity.Name(t) == "QuickRigCharacter_Hips") return t;
+        return 0;
+    }
+
+    static readonly string[] headWords = { "hair", "beard", "eye", "lash", "mustache", "moustache", "goatee", "teeth", "tooth", "tongue", "helmet", "goggle", "glasses", "sunglass", "beanie", "balaclava", "headband", "headphone", "bandana", "mohawk", "mullet", "wig", "afro", "dread", "ponytail" };
+    static readonly HashSet<string> headWordsExact = new() { "brow", "brows", "hat", "hats", "cap", "mask", "ears" };
+    /// <summary>"HairLong_04", "EyeBrows_01", "Ski Goggles": the words of the name, cut at the capitals and signs (so that "Capsule" is not a cap, nor "Gear" an ear).</summary>
+    internal static bool IsHeadName(string name)
+    {
+        var words = System.Text.RegularExpressions.Regex.Matches(name, "[A-Z]?[a-z]+|[A-Z]+(?![a-z])").Select(m => m.Value.ToLowerInvariant()).ToList();
+        if (words.Count == 1 && words[0] is ("head" or "face")) return true;   // alone only: they are also the brands of skis and jackets
+        return words.Any(w => headWordsExact.Contains(w) || headWords.Any(k => w.StartsWith(k, StringComparison.Ordinal)));
+    }
 
     void ReapplyHidden()
     {
@@ -1494,7 +1546,7 @@ public sealed unsafe class ReplayCameraMod : PackPart
             try { if (!Unity.IsNull(h.R.Target)) { var was = (byte)(h.Was ? 1 : 0); Unity.Call(h.R.Target, "set_enabled", (nint)(&was)); } } catch { }
             try { h.R.Dispose(); } catch { }
         }
-        hidden.Clear();
+        hidden.Clear(); hiddenFor = 0;
     }
 
     /// <summary>Gives everything back: head, near plane, FOV. The game's camera takes over again by itself.</summary>

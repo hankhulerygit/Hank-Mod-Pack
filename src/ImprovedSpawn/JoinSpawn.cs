@@ -71,26 +71,6 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
         Tooltip = "Writes the scene objects that look like players to jibbers_hotload.log. Press it near other players.")]
     public Key DiagnosticKey { get; private set; }
 
-    static readonly Dictionary<string, PadButton> PadChoices = new()
-    {
-        ["None"] = PadButton.None,
-        ["Back"] = PadButton.Back,
-        ["Start"] = PadButton.Start,
-        ["LB + RB"] = PadButton.LeftShoulder | PadButton.RightShoulder,
-        ["LB"] = PadButton.LeftShoulder,
-        ["RB"] = PadButton.RightShoulder,
-        ["Left stick click"] = PadButton.LeftStick,
-        ["Right stick click"] = PadButton.RightStick,
-        ["D-pad up"] = PadButton.DpadUp,
-        ["D-pad down"] = PadButton.DpadDown,
-        ["D-pad left"] = PadButton.DpadLeft,
-        ["D-pad right"] = PadButton.DpadRight,
-        ["A"] = PadButton.A,
-        ["B"] = PadButton.B,
-        ["X"] = PadButton.X,
-        ["Y"] = PadButton.Y,
-    };
-
     // The panel is opened from the quick menu only (D-pad down + button); no standalone gamepad shortcut.
 
     [Slider("Forward (+) / back (-) in m", -2, -30, 30, 0.5, Key = "forward", Section = "Position",
@@ -1194,36 +1174,6 @@ public sealed class JoinSpawnMod : HankModPack.PackPart
             names.Add(Unity.Name(t));
         }
         bodyPath = "";
-    }
-
-    nint BodyOf(nint ragdoll)
-    {
-        var root = Unity.Transform(ragdoll);
-        if (string.IsNullOrEmpty(bodyPath))
-            return root;
-        var part = Unity.Call(root, "Find", Il2Cpp.String(bodyPath));
-        return part != 0 && !Unity.IsNull(part) ? part : root;
-    }
-
-    string Nametag(nint ragdoll, double now)
-    {
-        if (now > 0 && nametags.TryGetValue(ragdoll, out var cached) && now - cached.At < 3)
-            return cached.Tag;
-        if (nametags.Count > 64)
-            nametags.Clear();
-        var tag = "";
-        try
-        {
-            var text = Unity.Class("TMPro.TMP_Text");
-            foreach (var t in Unity.GetComponentsInChildren(CharacterRoot(ragdoll), text, includeInactive: true))
-            {
-                var s = Il2Cpp.ReadString(Unity.Call(t, "get_text")).Trim();
-                if (s.Length > 0) { tag = s; break; }
-            }
-        }
-        catch (Exception e) when (e is InvalidOperationException or MissingMethodException) { }
-        nametags[ragdoll] = (tag, now);
-        return tag;
     }
 
     static nint CharacterRoot(nint component)

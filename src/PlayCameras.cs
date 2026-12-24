@@ -299,7 +299,7 @@ public sealed class PlayCamerasMod : PackPart
 
     void WritePresets()
     {
-        try { File.WriteAllText(PresetFile, PresetDoc().ToJsonString(new JsonSerializerOptions { WriteIndented = true })); }
+        try { File.WriteAllText(PresetFile, PresetDoc().ToJsonString(global::HankModPack.PackFiles.Json)); }
         catch (Exception e) { Log("camera presets: could not save the file: " + e.Message); }
     }
 

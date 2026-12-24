@@ -128,16 +128,12 @@ internal static class HankFonts
         }
         if (!Files.TryGetValue(key, out var file)) return null;
         var res = "HankModPack.Fonts." + file + ".ttf";
-        using var stream = typeof(HankFonts).Assembly.GetManifestResourceStream(res);
-        if (stream is null) return null;
+        var size = Res.Length(res);
+        if (size < 0) return null;
         var dir = System.IO.Path.Combine(PackFiles.Dir, "Fonts");
         System.IO.Directory.CreateDirectory(dir);
         var path = System.IO.Path.Combine(dir, file + ".ttf");
-        if (!System.IO.File.Exists(path) || new System.IO.FileInfo(path).Length != stream.Length)
-        {
-            using var output = System.IO.File.Create(path);
-            stream.CopyTo(output);
-        }
+        if (!System.IO.File.Exists(path) || new System.IO.FileInfo(path).Length != size) System.IO.File.WriteAllBytes(path, Res.Bytes(res)!);
         return path;
     }
 

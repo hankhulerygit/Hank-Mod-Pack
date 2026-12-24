@@ -146,7 +146,6 @@ internal static class TrickBanner
         const int pad = 70;                 // marge pour l'ombre, le contour et le rebond
         var lineH = 8 * U;                  // 7 lignes de police + interligne
         var maxChars = lines.Max(l => l.Length);
-        int Width(string l) => l.Length * 6 * U;
         var subScale = 0.75;
         var subW = (int)(sub.Length * 6 * U * subScale);
         var textW = Math.Max(maxChars * 6 * U, subW) + 4 * U; // + inclinaison

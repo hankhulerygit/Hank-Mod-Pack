@@ -13,7 +13,7 @@ namespace HankModPack;
 internal static unsafe class PhotoCam
 {
     // ---- settings (saved in "Hank Mod Pack/photo_camera.json")
-    internal static bool Brackets = true, Focus = true, Cross = true, Info = true, Exposure = true, DateStamp = false, Battery = true, Flash = true;
+    internal static bool Brackets = true, Focus = true, Cross = true, Info = true, Exposure = true, Battery = true, Flash = true;
     /// <summary>The viewfinder as a whole: on when any of its parts is on; setting it sets them all (each part also works on its own).</summary>
     internal static bool Overlay { get => Brackets || Focus || Cross || Info || Grid > 0; set { Brackets = Focus = Cross = Info = value; Grid = value ? Math.Max(Grid, 1) : 0; } }
     internal static float Vig, VigSize = 50f, VigSoft = 50f, Circle, CircleSoft = 30f;   // own vignette (dark corners) and round contour
@@ -40,7 +40,7 @@ internal static unsafe class PhotoCam
             if (!System.IO.File.Exists(File_) || JsonNode.Parse(System.IO.File.ReadAllText(File_)) is not JsonObject o) return;
             bool B(string k, bool d) { try { return o[k] is JsonNode n ? n.GetValue<bool>() : d; } catch { return d; } }
             float F(string k, float d) { try { return o[k] is JsonNode n ? (float)n.GetValue<double>() : d; } catch { return d; } }
-            Brackets = B("brackets", true); Focus = B("focus", true); Cross = B("cross", true); Info = B("info", true); Exposure = B("exposure", true); DateStamp = B("date", true); Battery = B("battery", true); PreviewOverlay = B("preview", true); MirrorGame = B("mirror", true); Flash = B("flash", true); Video = B("video", false);
+            Brackets = B("brackets", true); Focus = B("focus", true); Cross = B("cross", true); Info = B("info", true); Exposure = B("exposure", true); Battery = B("battery", true); PreviewOverlay = B("preview", true); MirrorGame = B("mirror", true); Flash = B("flash", true); Video = B("video", false);
             Grid = (int)F("grid", 1); ShutterI = (int)F("shutter", 3); ApertureI = (int)F("aperture", 2); IsoI = (int)F("iso", 2); Focal = F("focal", 35); Opacity = F("opacity", 85); TrackSpeed = F("track", 4); PanSpeed = F("pan", 60);
         }
         catch (Exception e) { Log("photo camera settings: " + e.Message); }
@@ -52,9 +52,9 @@ internal static unsafe class PhotoCam
     {
         try
         {
-            var o = new JsonObject { ["overlay"] = Overlay, ["brackets"] = Brackets, ["focus"] = Focus, ["cross"] = Cross, ["info"] = Info, ["exposure"] = Exposure, ["date"] = DateStamp, ["battery"] = Battery, ["flash"] = Flash, ["video"] = Video,
+            var o = new JsonObject { ["overlay"] = Overlay, ["brackets"] = Brackets, ["focus"] = Focus, ["cross"] = Cross, ["info"] = Info, ["exposure"] = Exposure, ["battery"] = Battery, ["flash"] = Flash, ["video"] = Video,
                 ["grid"] = Grid, ["shutter"] = ShutterI, ["aperture"] = ApertureI, ["iso"] = IsoI, ["focal"] = Focal, ["opacity"] = Opacity, ["track"] = TrackSpeed, ["preview"] = PreviewOverlay, ["mirror"] = MirrorGame, ["pan"] = PanSpeed, ["sidebars"] = SideBars, ["topbars"] = TopBars, ["vig"] = Vig, ["vigsize"] = VigSize, ["vigsoft"] = VigSoft, ["circle"] = Circle, ["circlesoft"] = CircleSoft, ["round"] = Round, ["inset"] = Inset, ["soft"] = Soft };
-            System.IO.File.WriteAllText(File_, o.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            System.IO.File.WriteAllText(File_, o.ToJsonString(global::HankModPack.PackFiles.Json));
         }
         catch (Exception e) { Log("photo camera settings: " + e.Message); }
     }
@@ -124,7 +124,7 @@ internal static unsafe class PhotoCam
         if (!want)
         {
             if (roundRoot != null) { try { roundRoot.Dispose(); } catch { } roundRoot = null; roundRaw = 0; roundSig = ""; }
-            if (roundTex != 0) { try { Unity.Class("UnityEngine.Object").Method("Destroy", 1).Invoke(0, roundTex); } catch { } roundTex = 0; }
+            if (roundTex != 0) { try { Unity.Destroy(roundTex); } catch { } roundTex = 0; }
             return;
         }
         if (roundRoot != null && roundCam != CamNow) { try { roundRoot.Dispose(); } catch { } roundRoot = null; }
@@ -162,9 +162,9 @@ internal static unsafe class PhotoCam
                 }
                 var i = (y * w + x) * 4; px[i + 3] = (byte)(a * 255);
             }
-        var old = roundTex; roundTex = HudArt.MakeTexture(px, w, h);
+        var old = roundTex; roundTex = Pin.Scene(HudArt.MakeTexture(px, w, h));
         Unity.Call(roundRaw, "set_texture", roundTex);
-        if (old != 0) { try { Unity.Class("UnityEngine.Object").Method("Destroy", 1).Invoke(0, old); } catch { } }
+        if (old != 0) { try { Unity.Destroy(old); } catch { } }
     }
     static float ScreenAspectNow() { try { var a = (float)UnityEngine_Screen_W() / Math.Max(1, UnityEngine_Screen_H()); return a > 0.5f ? a : 16f / 9f; } catch { return 16f / 9f; } }
     static int UnityEngine_Screen_W() => Il2Cpp.Unbox<int>(Unity.CallStatic(Unity.Class("UnityEngine.Screen"), "get_width"));
@@ -244,8 +244,8 @@ internal static unsafe class PhotoCam
             return raw;
         }
         var asp = ScreenAspectNow() * (1 - 2 * ix0) / Math.Max(0.1f, 1 - 2 * iy0); var vh = Math.Clamp((int)(960 / asp), 200, 960);   // the picture is drawn in the shape of the visible frame (4:3, 16:9, 21:9...)
-        vfTex = Tex(Viewfinder(960, vh), 960, vh); vfRaw = Img("Viewfinder", vfTex, true);
-        var white = new byte[] { 255, 255, 255, 255 }; flashTex = Tex(white, 1, 1); flashRaw = Img("Flash", flashTex, false);
+        vfTex = Pin.Scene(Tex(Viewfinder(960, vh), 960, vh)); vfRaw = Img("Viewfinder", vfTex, true);
+        var white = new byte[] { 255, 255, 255, 255 }; flashTex = Pin.Scene(Tex(white, 1, 1)); flashRaw = Img("Flash", flashTex, false);
         float Fx(float f) => ix0 + (1 - 2 * ix0) * f;
         float Fy(float f) => iy0 + (1 - 2 * iy0) * f;
         corner[0] = MakeCorner("TL", "TopLeft", Fx(0.075f), Fy(0.915f), 0, 1); corner[1] = MakeCorner("TR", "TopRight", Fx(0.925f), Fy(0.915f), 1, 1);
@@ -258,9 +258,17 @@ internal static unsafe class PhotoCam
     static void Drop()
     {
         try { root?.Dispose(); } catch { }
-        foreach (var t in new[] { vfTex, flashTex }) if (t != 0) { try { Unity.Class("UnityEngine.Object").Method("Destroy", 1).Invoke(0, t); } catch { } }
+        foreach (var t in new[] { vfTex, flashTex }) if (t != 0) { try { Unity.Destroy(t); } catch { } }
         root = null; vfRaw = flashRaw = 0; vfTex = flashTex = 0; vfSig = "";
         for (var n = 0; n < 4; n++) { corner[n] = 0; cornerShown[n] = ""; }
+    }
+    /// <summary>The scene changes: nothing of the old one is kept (camera, windows, pictures).</summary>
+    internal static void SceneReset()
+    {
+        ViewCam = 0; Drop();
+        try { barsRoot?.Dispose(); } catch { } barsRoot = null; barSig = "";
+        try { roundRoot?.Dispose(); } catch { } roundRoot = null; roundRaw = 0; roundSig = "";
+        if (roundTex != 0) { try { Unity.Destroy(roundTex); } catch { } roundTex = 0; }
     }
     static void SetFlash(float a) { if (flashRaw == 0 || Unity.IsNull(flashRaw)) return; var c = new Color(1, 1, 1, Math.Clamp(a, 0, 1)); Unity.Call(flashRaw, "set_color", (nint)(&c)); }
     static void SetVf(bool on) { if (root == null || Unity.IsNull(root.Target)) return; var b = (byte)(on ? 1 : 0); Unity.Call(root.Target, "SetActive", (nint)(&b)); }

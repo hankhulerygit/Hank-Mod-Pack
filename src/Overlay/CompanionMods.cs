@@ -20,35 +20,6 @@ internal static class Shared
     public static string SoundsDir => Path.Combine(AssetsDir, SoundsName);
     public const int FunSlots = 5;
 
-    const string ReadmeText = """
-        # Hank Mod Pack
-
-        Nine features in one DLL (`Hank Mod Pack.dll`), each with its own entry in Options > Mods:
-
-        - **Improved Spawn** is included in the pack. The quick menu opens its player list and spectator controls.
-        - **Hank Mod Pack: Improved Replay Editor** - time of day, camera shake and an FX timeline in the replay editor.
-        - **Hank Mod Pack: Overlay** - trick banners and sounds after a clean landing.
-        - **Hank Mod Pack: Fun** - up to 5 events that show a GIF or video and play a sound when a trick is landed.
-        - **Hank Mod Pack: HUD** - replaces the game HUD: spawnpoint, stance and respawn speed (bottom left), speed (bottom right); 11 themes.
-
-        ## Folders
-
-        ```
-        Hank Mod Pack\
-          README.md            this file
-          Overlay Files\       one folder per overlay (GIF/video + sound), known_tricks.txt
-            Overlay Sounds\    the banner sounds (created automatically)
-          Fun Overlay\
-            events.json        advanced events (several tricks, regex), created automatically
-            1\ ... 5\          the files of Fun event 1 ... 5 (one .gif/.mp4/.webm/.mov + one .mp3/.wav each)
-          Replay Editor Keyframes\  effect keyframes of each replay clip (Improved Replay Editor, one .fx.json per clip)
-            Presets\<map>\    saved keyframe presets, one folder per map
-        ```
-
-        Choose the trick of each Fun event in Options > Mods > Hank Mod Pack: Fun. An event with an empty folder shows nothing.
-        Restart the game after adding files so the lists refresh.
-        """;
-
     static string OldDir => Path.Combine(Bootstrap.ModsDir, "rick_backflip");
     static bool prepared;
     static readonly string[] MediaExt = { ".gif", ".mp4", ".webm", ".mov" };

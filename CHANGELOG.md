@@ -1,7 +1,17 @@
 # Hank Mod Pack changelog
 
-## 2.2 (last fixes)
+## 2.3
 
+- POV: hair, beard, eyes, eyebrows and lashes are hidden with the head. They are not attached to the head bone in the game, so players with some hairstyles or beards still saw them. The log lists what is hidden and what is still shown around the head.
+- Update message: a version number in two parts ("2.3") is shown big like the others, and no longer twice.
+- Built-in objects: their textures are high quality .jpg instead of .png. The .png an earlier version installed are replaced once at the start of the game (about 35 MB freed on the disk); a texture the player changed is kept. Custom objects can use .png, .jpg or .jpeg textures.
+- Clean-up of the whole pack: about 500 lines that did nothing any more are gone, the code builds without a single warning, and the DLL is 42 MB instead of 89 MB.
+- Possible cause of the random crashes without a message: many game objects kept by the mod (arm and body bones, lights, models, materials, menus) could be freed by the game while the mod still used them; they are now held until they are really destroyed (Pin, ObjectRoots.cs).
+- Winch in the replay: a loop let go of the rope and searched the whole rider about 100 times a second for as long as the replay was open (also with two winches in the map); it runs once. The search for cloth, which the game does not have, is removed.
+- FX timeline: with many keyframes, its content was worked out again every frame (several ms and 1.8 MB of garbage per frame with 31 keyframes); it is now kept until a keyframe changes. Keyframe values are read without garbage.
+- Winch: the simulation of an unused strap stops once it lies still. Colliders, hidden overlays, the hint window and the search for the console no longer do their work again every frame.
+- Favourite commands were never saved to their file (they came back to the default list at each start): fixed.
+- Replay progress bar: a missing game method is now noticed instead of being called. The Date stamp switch, which no longer did anything, is removed from the menus.
 - Update from the game menu: download bar with the file size; "close" shown with the button pictures; updates installed from the game are counted (opt-in).
 - README: the download / users counters are the very first lines, above the counting explanation.
 - Custom Objects folder: the hidden marker files (.installed_objects.txt, .removed_rusty_car.txt, .removed_starter_lamps.txt) are gone: their information moved into the pack's state.txt and the old files are deleted at the next launch (nothing is reinstalled).

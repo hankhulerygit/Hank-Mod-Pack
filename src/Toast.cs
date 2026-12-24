@@ -305,10 +305,6 @@ internal static class Toast
     /// <summary>Removes the message now (a menu was opened).</summary>
     internal static void Dismiss() => Task.Run(() => MainThread.Run(() => { if (!sticky) Hide(); }));   // the update details stay until Circle
 
-    /// <summary>Hide from a game callback: queued, then a short message can follow with ShowAfterHide.</summary>
-    internal static void HideAsync() => Task.Run(() => MainThread.Run(Hide));
-    internal static void ShowAfterHide(string message, float seconds, bool good = false, bool stay = false) { HideAsync(); Task.Delay(400).ContinueWith(_ => Show(message, seconds, good: good, stay: stay)); }
-
     internal static void Hide()
     {
         sticky = false;

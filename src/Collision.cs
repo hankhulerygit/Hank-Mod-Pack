@@ -44,7 +44,7 @@ internal static unsafe class ObjectCollision
         catch (Exception e) { Log("shape types: " + e.Message); }
     }   // Mujoco.MjShapeComponent.ShapeTypes (the probe logs the real value of the game's own geoms)
 
-    sealed class Col { public List<OwnedGameObject> Gos = new(); public List<OwnedGameObject> Vis = new(); public List<(nint Geom, nint Box)> Parts = new(); public OwnedGameObject? Parent; public bool VisRound; public nint Clone, CloneRail; public int Type = -1; public string Sig = "", VisSig = ""; public Dictionary<int, string> VisSigs = new(); }
+    sealed class Col { public List<OwnedGameObject> Gos = new(); public List<OwnedGameObject> Vis = new(); public List<(nint Geom, nint Box)> Parts = new(); public OwnedGameObject? Parent; public bool VisRound; public nint Clone, CloneRail; public int Type = -1; public string Sig = "", VisSig = ""; public string? RawSig; public int RawHash; public Dictionary<int, string> VisSigs = new(); }
     static readonly Dictionary<CustomInstance, Col> cols = new();
     static readonly Dictionary<string, List<float[]>> autoCache = new();
     static bool diagMade; static bool rebuild; static float lastRebuild, changeAt, probeAt; static bool probed; static string? lastErr; static bool markerFailed;
@@ -95,11 +95,20 @@ internal static unsafe class ObjectCollision
                 var type = i == carrying ? 0 : i.ColType;
                 var shown = i.Visible;   // hidden model: the collider stays
                 if (type != 0) Prepare(i);
-                var sb = new System.Text.StringBuilder();
-                sb.Append(type).Append('|').Append($"{i.Pos.X:F2},{i.Pos.Y:F2},{i.Pos.Z:F2}|").Append(i.UseRot ? $"{i.Rot.X:F3},{i.Rot.Y:F3},{i.Rot.Z:F3},{i.Rot.W:F3}" : $"{i.Yaw:F1},{i.Pitch:F1},{i.Roll:F1}").Append($"|{i.Scale:F3},{i.Sx:F3},{i.Sy:F3},{i.Sz:F3}|{shown}|");
-                foreach (var bx in i.ColBoxes) foreach (var f in bx) sb.Append(f.ToString("F3")).Append(',');
-                var sig = sb.ToString();
                 if (!cols.TryGetValue(i, out var c)) c = cols[i] = new Col();
+                // the text that says where the collider is, made again only when one of its numbers changed (every object, every frame)
+                var raw = new HashCode(); raw.Add(type); raw.Add(shown); raw.Add(i.UseRot); raw.Add(i.Pos.X); raw.Add(i.Pos.Y); raw.Add(i.Pos.Z); raw.Add(i.Rot.X); raw.Add(i.Rot.Y); raw.Add(i.Rot.Z); raw.Add(i.Rot.W);
+                raw.Add(i.Yaw); raw.Add(i.Pitch); raw.Add(i.Roll); raw.Add(i.Scale); raw.Add(i.Sx); raw.Add(i.Sy); raw.Add(i.Sz); raw.Add(i.ColBoxes.Count);
+                foreach (var bx in i.ColBoxes) foreach (var f in bx) raw.Add(f);
+                var rawHash = raw.ToHashCode();
+                if (c.RawSig is null || c.RawHash != rawHash)
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.Append(type).Append('|').Append($"{i.Pos.X:F2},{i.Pos.Y:F2},{i.Pos.Z:F2}|").Append(i.UseRot ? $"{i.Rot.X:F3},{i.Rot.Y:F3},{i.Rot.Z:F3},{i.Rot.W:F3}" : $"{i.Yaw:F1},{i.Pitch:F1},{i.Roll:F1}").Append($"|{i.Scale:F3},{i.Sx:F3},{i.Sy:F3},{i.Sz:F3}|{shown}|");
+                    foreach (var bx in i.ColBoxes) foreach (var f in bx) sb.Append(f.ToString("F3")).Append(',');
+                    c.RawHash = rawHash; c.RawSig = sb.ToString();
+                }
+                var sig = c.RawSig;
                 if (type == 0 || !shown) { if (c.Gos.Count > 0 || c.Clone != 0) { DisposeCol(c); c.Sig = ""; rebuild = true; } }
                 else if (c.Sig != sig || c.Gos.Any(g => Unity.IsNull(g.Target)))
                 {
@@ -209,7 +218,7 @@ internal static unsafe class ObjectCollision
             try
             {
                 var layer = 6; Unity.Call(go.Target, "set_layer", (nint)(&layer)); Unity.Call(parent.Target, "set_layer", (nint)(&layer));
-                var bc = go.AddComponent(rail ? "UnityEngine.CapsuleCollider" : "UnityEngine.BoxCollider"); c.Parts.Add((geom, bc));
+                var bc = go.AddComponent(rail ? "UnityEngine.CapsuleCollider" : "UnityEngine.BoxCollider"); c.Parts.Add((geom, Pin.Scene(bc)));
                 if (bc != 0 && rail) { var dir = 1; var h = half * 2 + rad * 2; Unity.Call(bc, "set_radius", (nint)(&rad)); Unity.Call(bc, "set_height", (nint)(&h)); Unity.Call(bc, "set_direction", (nint)(&dir)); }
                 else if (bc != 0) { var sz = new Vector3(Math.Max(0.02f, b[3] * i.Scale * i.Sx), Math.Max(0.02f, b[4] * i.Scale * i.Sy), Math.Max(0.02f, b[5] * i.Scale * i.Sz)); Unity.Call(bc, "set_size", (nint)(&sz)); }
                 if (!markerFailed) { try { var mk = Il2Cpp.RequireClass("Assembly-CSharp.dll", "bvr"); var addc = Il2Cpp.ClassOf(go.Target).Method("AddComponent", "System.Type"); addc.Invoke(go.Target, mk.SystemType); } catch (Exception e) { markerFailed = true; Log("bmw marker: " + e.Message); } }
@@ -292,7 +301,7 @@ internal static unsafe class ObjectCollision
             var pgo = Unity.Call(par, "get_gameObject"); var nm = Unity.Name(pgo);
             if (nm.StartsWith("Hank.") || !nm.ToLowerInvariant().Contains("rail") || ourClones.Contains(pgo)) continue;
             if (!RailCandidate(pgo, out var inf0)) { Log($"rail {nm} in the map skipped: {inf0}"); continue; }
-            Log($"rail to copy: {nm} (in the map: {inf0})"); tmplRetryAt = 0; return tmplCache = pgo;
+            Log($"rail to copy: {nm} (in the map: {inf0})"); tmplRetryAt = 0; return tmplCache = Pin.Scene(pgo);
         }
         var all = Il2Cpp.ArrayObjects(Unity.Class("UnityEngine.Resources").Method("FindObjectsOfTypeAll", 1).Invoke(0, Il2Cpp.RequireClass("Assembly-CSharp.dll", "bp").SystemType));
         foreach (var b in all)
@@ -300,7 +309,7 @@ internal static unsafe class ObjectCollision
             var go = Unity.Call(b, "get_gameObject"); var nm = Unity.Name(go);
             if (nm.StartsWith("Hank.") || !nm.ToLowerInvariant().Contains("rail") || ourClones.Contains(go)) continue;
             if (!RailCandidate(go, out var inf1)) { Log($"rail {nm} in memory skipped: {inf1}"); continue; }
-            Log($"rail to copy: {nm} (in memory: {inf1})"); tmplRetryAt = 0; return tmplCache = go;
+            Log($"rail to copy: {nm} (in memory: {inf1})"); tmplRetryAt = 0; return tmplCache = Pin.Scene(go);
         }
         // any loaded object named like a rail (the game's prefab, not yet placed)
         try
@@ -310,7 +319,7 @@ internal static unsafe class ObjectCollision
             {
                 var nm = Unity.Name(go); if (nm.StartsWith("Hank.") || !nm.ToLowerInvariant().Contains("rail") || ourClones.Contains(go)) continue;
                 if (!RailCandidate(go, out var inf2)) continue;
-                Log($"rail to copy: {nm} (a loaded object: {inf2})"); tmplRetryAt = 0; return tmplCache = go;
+                Log($"rail to copy: {nm} (a loaded object: {inf2})"); tmplRetryAt = 0; return tmplCache = Pin.Scene(go);
             }
         }
         catch (Exception e) { Log("rail search (objects): " + e.Message); }
@@ -321,7 +330,7 @@ internal static unsafe class ObjectCollision
     {
         var tmpl = FindRailTemplate(); if (tmpl == 0) return;
         var copy = Unity.Instantiate(tmpl); if (copy == 0 || Unity.IsNull(copy)) throw new Exception("Instantiate failed");
-        ourClones.Add(copy); c.Clone = copy;
+        ourClones.Add(copy); c.Clone = Pin.Scene(copy);
         { var one = new Vector3(1, 1, 1); Unity.Call(Unity.Transform(copy), "set_localScale", (nint)(&one)); }   // a seeded rail is tiny: the copy must be full size
         var on = (byte)1; Unity.Call(copy, "SetActive", (nint)(&on));
         nint rail = 0;
@@ -460,7 +469,7 @@ internal static unsafe class ObjectCollision
                     q = new Quaternion(qx, qy, qz, qw); break;
                 }
             }
-            var t = c.Parent.Transform;
+            var t = c.Parent!.Transform;
             Unity.Call(t, "set_position", (nint)(&pos)); Unity.Call(t, "set_rotation", (nint)(&q));
             if (c.Clone != 0 && !Unity.IsNull(c.Clone)) { var ct = Unity.Transform(c.Clone); Unity.Call(ct, "set_position", (nint)(&pos)); Unity.Call(ct, "set_rotation", (nint)(&q)); }
         }
@@ -619,78 +628,18 @@ internal static unsafe class ObjectCollision
     {
         try
         {
-            cols.Clear(); tmplCache = 0; tmplRetryAt = 0; ourClones.Clear(); railSeen.Clear(); railScanAt = 0; cloned = false; prefabTried = false;
+            cols.Clear(); tmplCache = 0; tmplRetryAt = 0; ourClones.Clear();
             seedTried = false; railRetryAt = 0; editSel = null; savePending = null; rebuild = false; hl = null; hlStamp = 0; probed = false; probeAt = 0; autoCache.Clear();
         }
         catch (Exception e) { Log("scene reset: " + e.Message); }
     }
-    static bool cloned, prefabTried;
-    static readonly HashSet<nint> railSeen = new(); static float railScanAt;
     /// <summary>A rail of the game placed in the map (with the game's own Object Placer) is written into the log once: where it is, its scripts and its colliders, to copy how it works.</summary>
     /// <summary>Real seconds (the game's own clock stops while it is paused or in free look).</summary>
     static float RealNow => Environment.TickCount64 / 1000f;
-    static void RailWatch()
-    {
-        if (RealNow < railScanAt || railSeen.Count >= 4) return;
-        railScanAt = RealNow + 5f;
-        if (!cloned && !prefabTried)
-        {
-            var mine = cols.Values.FirstOrDefault(x => x.Type == 2 && x.Parent != null && !Unity.IsNull(x.Parent.Target));
-            if (mine != null)
-            {
-                prefabTried = true;
-                try
-                {
-                    // no game rail in the map: look for the game's rail objects in memory (prefabs included) and copy one next to ours
-                    var all = Il2Cpp.ArrayObjects(Unity.Class("UnityEngine.Resources").Method("FindObjectsOfTypeAll", 1).Invoke(0, Il2Cpp.RequireClass("Assembly-CSharp.dll", "bp").SystemType));
-                    var names = new List<string>(); nint pick = 0;
-                    foreach (var b in all) { var g = Unity.Call(b, "get_gameObject"); var nm = Unity.Name(g); names.Add(nm); if (pick == 0 && nm.ToLowerInvariant().Contains("rail") && !nm.StartsWith("Hank.") && Unity.Call(Unity.Transform(g), "get_parent") is var pp && (pp == 0 || Unity.IsNull(pp) || !Unity.Name(pp).StartsWith("Hank."))) pick = g; }
-                    Log($"bo objects in memory ({all.Length}): " + string.Join(", ", names.Distinct().Take(40)));
-                    if (pick != 0)
-                    {
-                        var copy = Unity.Instantiate(pick); var on = (byte)1; Unity.Call(copy, "SetActive", (nint)(&on));
-                        var ct = Unity.Transform(copy); var mp = Unity.Position(mine.Parent.Transform); var cp = new Vector3(mp.X + 6f, mp.Y + 1f, mp.Z + 6f);
-                        Unity.Call(ct, "set_position", (nint)(&cp));
-                        cloned = true; rebuild = true; changeAt = Unity.Time - 1f; lastRebuild = Unity.Time - 1f;
-                        Log($"rail copy of '{Unity.Name(pick)}' made from memory at {cp.X:0.0},{cp.Y:0.0},{cp.Z:0.0}; physics rebuild asked");
-                    }
-                    else Log("no game rail found in memory");
-                }
-                catch (Exception e) { Log("rail copy from memory: " + e.Message); }
-            }
-        }
-        foreach (var g in MjGeom.Live())
-        {
-            if (g.IsNull || Unity.IsNull(g.Ptr)) continue;
-            var go = Unity.Call(g.Ptr, "get_gameObject"); var tr = Unity.Transform(go);
-            var par = Unity.Call(tr, "get_parent"); if (par == 0 || Unity.IsNull(par)) continue;
-            var name = Unity.Name(par);
-            if (Unity.Name(go).StartsWith("Hank.") || name.StartsWith("Hank.") || !name.ToLowerInvariant().Contains("rail") || railSeen.Contains(par)) continue;
-            railSeen.Add(par);
-            var p = Unity.Position(tr);
-            Log($"game rail seen: {name} at {p.X:0.0},{p.Y:0.0},{p.Z:0.0}: written to the log");
-            ProbeNear(p, 6f, name);
-            // experiment: a copy of this very rail, 6 m to the side. If the rider magnetizes on the copy, the components are enough (and ours lack something); if not, the game registers its rails at placement time.
-            if (!cloned)
-            {
-                cloned = true;
-                try
-                {
-                    var rootGo = Unity.Call(par, "get_gameObject"); var copy = Unity.Instantiate(rootGo);
-                    var ct = Unity.Transform(copy); var cp = Unity.Position(ct); cp = new Vector3(cp.X + 6f, cp.Y, cp.Z + 6f);
-                    Unity.Call(ct, "set_position", (nint)(&cp));
-                    Log($"rail copy made 6 m beside {name} (at {cp.X:0.0},{cp.Y:0.0},{cp.Z:0.0}); physics rebuild asked");
-                    rebuild = true; changeAt = Unity.Time - 1f;
-                }
-                catch (Exception e) { Log("rail copy: " + e.Message); }
-            }
-            break;
-        }
-    }
     static string ColDesc(nint c)
     {
         var n = Il2Cpp.ClassOf(c).FullName; var r = "";
-        void Try(string label, Func<string> f) { try { r += " " + label + " " + f(); } catch (Exception e) { r += " " + label + " ?"; } }
+        void Try(string label, Func<string> f) { try { r += " " + label + " " + f(); } catch { r += " " + label + " ?"; } }
         Try("enabled", () => Unity.Call<bool>(c, "get_enabled").ToString()); Try("trigger", () => Unity.Call<bool>(c, "get_isTrigger").ToString());
         if (n.EndsWith("CapsuleCollider")) { Try("dir", () => Unity.Call<int>(c, "get_direction").ToString()); Try("radius", () => Unity.Call<float>(c, "get_radius").ToString("0.###")); Try("height", () => Unity.Call<float>(c, "get_height").ToString("0.###")); Try("center", () => { var ce = Unity.Call<Vector3>(c, "get_center"); return $"{ce.X:0.##},{ce.Y:0.##},{ce.Z:0.##}"; }); }
         else if (n.EndsWith("BoxCollider")) Try("size", () => { var sz = Unity.Call<Vector3>(c, "get_size"); return $"{sz.X:0.##},{sz.Y:0.##},{sz.Z:0.##}"; });

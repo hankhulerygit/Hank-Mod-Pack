@@ -17,10 +17,10 @@ static class HudTextures
             byte[]? rgb = null;
             try
             {
-                var b64 = TexData.Get(name);
-                if (b64 != null)
+                var packed = TexData.Get(name);
+                if (packed != null)
                 {
-                    using var s = new MemoryStream(Convert.FromBase64String(b64));
+                    using var s = new MemoryStream(packed);
                     using var d = new DeflateStream(s, CompressionMode.Decompress);
                     using var ms = new MemoryStream();
                     d.CopyTo(ms);

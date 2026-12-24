@@ -91,7 +91,7 @@ public sealed class QuickMenuMod : PackPart
                 if (name is null) keyboard.Remove(key); else keyboard[key] = name;
                 var o = new JsonObject();
                 foreach (var (k, v) in keyboard) o[k] = v;
-                File.WriteAllText(KeyboardFile, o.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                File.WriteAllText(KeyboardFile, o.ToJsonString(global::HankModPack.PackFiles.Json));
             }
         }
         catch (Exception e) { Log("quick menu: could not save the keyboard key: " + e.Message); }
@@ -146,7 +146,7 @@ public sealed class QuickMenuMod : PackPart
         {
             var arr = new JsonArray();
             foreach (var c in favorites) arr.Add(c);
-            File.WriteAllText(FavoritesFile, arr.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(FavoritesFile, arr.ToJsonString(global::HankModPack.PackFiles.Json));
         }
         catch (Exception e) { Log("quick menu: could not save the favorites: " + e.Message); }
     }
@@ -264,7 +264,7 @@ public sealed class QuickMenuMod : PackPart
                 foreach (var (k, v) in setBinds[i]) b[k] = v;
                 arr.Add(new JsonObject { ["name"] = setNames[i], ["binds"] = b });
             }
-            File.WriteAllText(SetsFile, new JsonObject { ["sets"] = arr }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(SetsFile, new JsonObject { ["sets"] = arr }.ToJsonString(global::HankModPack.PackFiles.Json));
         }
         catch (Exception e) { Log("quick menu: could not save the shortcut sets: " + e.Message); }
     }

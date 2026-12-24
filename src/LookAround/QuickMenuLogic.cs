@@ -42,7 +42,6 @@ public sealed unsafe partial class LookAroundMod
     string LightsButtonName => Assigned("menu_lights", Q.LightsButtonName);
     string EditorButtonName => "Menu / Options";
     string ModsButtonName => "View / Share";
-    string SetButtonName(int i) => Assigned("menu_set" + (i + 1), i == 0 ? Q.Set1ButtonName : i == 1 ? Q.Set2ButtonName : Q.Set3ButtonName);
     string DetachButtonName => Assigned("menu_detach", Q.DetachButtonName);
     string ShortcutsButtonName => Assigned("menu_shortcuts", Q.ShortcutsButtonName);
 

@@ -35,13 +35,7 @@ internal static class ModUpdater
 
     /// <summary>The version the running DLL has (from its assembly), e.g. "1.52.9".</summary>
     /// <summary>The version of the pack, shown after "up to date" and after an update. Raised with every release.</summary>
-    internal const string Version = "2.2";
-
-    internal static string StatusText => State switch
-    {
-        "Checking" => "checking...", "Available" => "install new version", "Installing" => "installing...",
-        "Installed" => "restart the game", "UpToDate" => "up to date", "Failed" => "failed (see log)", _ => "check",
-    };
+    internal const string Version = "2.3";
 
     internal static void Start(Action<string> log)
     {
@@ -61,25 +55,6 @@ internal static class ModUpdater
                 await Run(install: Mode == "auto");
             }
             catch (Exception e) { log("updates: " + e.Message); }
-        });
-    }
-
-    /// <summary>Quick menu > Settings > Y: installs the new version if there is one, otherwise checks again.</summary>
-    internal static void FromMenu()
-    {
-        if (!Enabled) { Toast.Show("Updates are off (update.json)"); return; }
-        var install = State == "Available";
-        logger?.Invoke("updates: asked from the menu (" + State + (install ? ", installing)" : ", checking)"));
-        if (!install) Toast.Show(State == "Installed" ? "Hank Mod Pack is already updated\nRestart the game to use it" : "Hank Mod Pack: checking for updates...", 4f);
-        if (State == "Installed") return;
-        Task.Run(async () =>
-        {
-            try
-            {
-                await Run(install);
-                if (State == "UpToDate") Toast.Show("Hank Mod Pack is up to date", 4f);
-            }
-            catch (Exception e) { logger?.Invoke("updates: " + e.Message); }
         });
     }
 
@@ -141,7 +116,7 @@ internal static class ModUpdater
     internal static async Task<bool> RiderInWorld()
     {
         var done = new TaskCompletionSource<bool>();
-        Task.Run(() => MainThread.Run(() =>
+        _ = Task.Run(() => MainThread.Run(() =>
         {
             try { done.TrySetResult(RagdollSpawner.First()?.Rider is { } r && r.Ptr != 0); }
             catch { done.TrySetResult(false); }
@@ -273,7 +248,7 @@ internal static class ModUpdater
     {
         if (notes is not { Length: > 0 }) return "";
         var lines = notes.Split('\n').ToList();
-        var m = System.Text.RegularExpressions.Regex.Match(lines[0], @"\d+\.\d+\.\d+");
+        var m = System.Text.RegularExpressions.Regex.Match(lines[0], @"\d+(\.\d+)+");
         if (!m.Success) return notes + "\n";
         lines.RemoveAt(0);
         return "[v]" + m.Value + "\n" + (lines.Count > 0 ? string.Join("\n", lines) + "\n" : "");
@@ -305,7 +280,7 @@ internal static class ModUpdater
             if (!File.Exists(file)) return;
             var notes = File.ReadAllText(file).Trim();
             File.Delete(file);
-            Toast.Show("Hank Mod Pack updated\n[v]" + Version + (notes.Length > 0 ? "\n" + string.Join("\n", notes.Replace("\r", "").Split('\n').Where((l, i) => !(i == 0 && System.Text.RegularExpressions.Regex.IsMatch(l, @"\d+\.\d+\.\d+")))) : ""), 900f, stay: true);
+            Toast.Show("Hank Mod Pack updated\n[v]" + Version + (notes.Length > 0 ? "\n" + string.Join("\n", notes.Replace("\r", "").Split('\n').Where((l, i) => !(i == 0 && System.Text.RegularExpressions.Regex.IsMatch(l, @"\d+(\.\d+)+")))) : ""), 900f, stay: true);
             log("updates: showed the details of the update.");
         }
         catch (Exception e) { log("updates: " + e.Message); }

@@ -32,6 +32,7 @@ internal sealed unsafe class WinchState
     public Vector3 Lean; public readonly List<(Vector3 Hip, Vector3 Top, Vector3 Lean, float Blend, float Drum, bool Back)> Rec = new(); public float Blend, DrumAngle, DrumRate, GrabTime, HintAt = -99f, LastDist;
     public Vector3 Top, LastRider;
     public bool TopInit;
+    public bool RopeStill; public float StillAt, StillCheck; public readonly Vector3[] StillP = new Vector3[N + 1]; public readonly float[] StillG = new float[N + 1];   // the strap at rest (see Winch.RopeAtRest)
     public void Dispose0()
     {
         try { Handle?.Dispose(); } catch { }
@@ -118,12 +119,6 @@ internal static unsafe class Winch
     static float Len(Vector3 a) => MathF.Sqrt(Dot(a, a));
     static Vector3 Norm(Vector3 a, Vector3 fallback) { var l = Len(a); return l < 1e-5f ? fallback : new Vector3(a.X / l, a.Y / l, a.Z / l); }
     static Vector3 Lerp(Vector3 a, Vector3 b, float t) => new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Z + (b.Z - a.Z) * t);
-    static Quaternion LookRot(Vector3 d)
-    {
-        var n = Norm(d, new Vector3(0, 0, 1));
-        var yaw = MathF.Atan2(n.X, n.Z) * 180f / MathF.PI; var pitch = -MathF.Asin(Math.Clamp(n.Y, -1f, 1f)) * 180f / MathF.PI;
-        return CustomObjectsStore.Mul(CustomObjectsStore.Euler(0, yaw, 0), CustomObjectsStore.Euler(pitch, 0, 0));
-    }
     /// <summary>The rotation whose local X / Y / Z axes are x, y, z (unit, perpendicular, right handed).</summary>
     static Quaternion FromBasis(Vector3 x, Vector3 y, Vector3 z)
     {
@@ -153,7 +148,7 @@ internal static unsafe class Winch
         if (sh == 0 || Unity.IsNull(sh)) return 0;
         var mk = Unity.Class("UnityEngine.Material"); m = mk.New(); mk.Method(".ctor", "UnityEngine.Shader").Invoke(m, sh);
         var c = new Color(r, g, b, 1f); Unity.Call(m, "set_color", (nint)(&c));
-        return mats[key] = m;
+        return mats[key] = Pin.Scene(m);
     }
     /// <summary>A primitive (0 sphere, 2 cylinder, 3 cube) under <paramref name="parent"/>; returns its transform.</summary>
     static nint Prim(nint parent, int type, Vector3 pos, Vector3 scale, Quaternion rot, (float R, float G, float B) col, bool visible = true)
@@ -174,21 +169,20 @@ internal static unsafe class Winch
         return tr;
     }
     static readonly Quaternion Id = new(0, 0, 0, 1);
-    static readonly (float, float, float) Dark = (0.13f, 0.13f, 0.14f), Steel = (0.42f, 0.44f, 0.47f), Yellow = (0.96f, 0.76f, 0.08f), Strap = (0.95f, 0.55f, 0.08f), Orange = (1.0f, 0.36f, 0.04f), Wood = (0.27f, 0.15f, 0.07f), Black = (0.04f, 0.04f, 0.05f);
+    static readonly (float, float, float) Dark = (0.13f, 0.13f, 0.14f), Strap = (0.95f, 0.55f, 0.08f), Orange = (1.0f, 0.36f, 0.04f), Wood = (0.27f, 0.15f, 0.07f), Black = (0.04f, 0.04f, 0.05f);
 
     // ---- the models of the winch and of the rope (embedded in the mod: textured .obj + .jpg)
     static nint bodyMesh, drumMesh, ropeMesh, winchMat, ropeMat;
-    const float DrumY = 0.5827f, DrumR = 0.5414f, RopeT = 0.028f, ExitY = 0.65f, ExitZ = -1.56f;   // the rope comes out of the red end of the winch
-    static string[] ResLines(string name)
+    const float DrumY = 0.5827f, ExitY = 0.65f, ExitZ = -1.56f;   // the rope comes out of the red end of the winch
+    /// <summary>A model of the winch as arrays: read from its text once, then kept (the engine's meshes are made again on every map).</summary>
+    static readonly Dictionary<string, CustomObjectsStore.ObjData> models = new();
+    static CustomObjectsStore.ObjData Model(string name)
     {
-        using var st = typeof(Winch).Assembly.GetManifestResourceStream("HankModPack.winch." + name)!;
-        using var rd = new System.IO.StreamReader(st); return rd.ReadToEnd().Split('\n');
+        if (models.TryGetValue(name, out var m)) return m;
+        using var rd = new System.IO.StreamReader(Res.Open("HankModPack.winch." + name)!);
+        return models[name] = CustomObjectsStore.ParseObj(rd.ReadToEnd().Split('\n'));
     }
-    static byte[] ResBytes(string name)
-    {
-        using var st = typeof(Winch).Assembly.GetManifestResourceStream("HankModPack.winch." + name)!;
-        using var ms = new System.IO.MemoryStream(); st.CopyTo(ms); return ms.ToArray();
-    }
+    static byte[] ResBytes(string name) => Res.Bytes("HankModPack.winch." + name)!;
     static nint TexMat(string jpg)
     {
         var tex = CustomObjectsStore.LoadPng(ResBytes(jpg)); if (tex == 0) return 0;
@@ -209,20 +203,20 @@ internal static unsafe class Winch
     {
         try
         {
-            if (!Ok(bodyMesh)) bodyMesh = CustomObjectsStore.MeshFromLines(ResLines("winch_body.obj"));
-            if (!Ok(drumMesh)) drumMesh = CustomObjectsStore.MeshFromLines(ResLines("winch_drum.obj"));
-            if (!Ok(ropeMesh)) ropeMesh = CustomObjectsStore.MeshFromLines(ResLines("rope_seg.obj"));
+            if (!Ok(bodyMesh)) bodyMesh = Pin.Scene(CustomObjectsStore.MeshFrom(Model("winch_body.obj")));
+            if (!Ok(drumMesh)) drumMesh = Pin.Scene(CustomObjectsStore.MeshFrom(Model("winch_drum.obj")));
+            if (!Ok(ropeMesh)) ropeMesh = Pin.Scene(CustomObjectsStore.MeshFrom(Model("rope_seg.obj")));
             if (!Ok(winchMat))
             {
-                try { winchMat = CustomObjectsStore.PbrMaterial(ResBytes("winch_base.jpg"), ResBytes("winch_normal.jpg"), ResBytes("winch_metallic.jpg"), ResBytes("winch_roughness.jpg")); if (Ok(winchMat)) Log("winch: lit material with the base, normal, metallic and roughness maps"); }
+                try { winchMat = Pin.Scene(CustomObjectsStore.PbrMaterial(ResBytes("winch_base.jpg"), ResBytes("winch_normal.jpg"), ResBytes("winch_metallic.jpg"), ResBytes("winch_roughness.jpg"))); if (Ok(winchMat)) Log("winch: lit material with the base, normal, metallic and roughness maps"); }
                 catch (Exception e) { Log("winch maps: " + e.Message); winchMat = 0; }
-                if (!Ok(winchMat)) winchMat = TexMat("winch_base.jpg");   // no lit shader: the flat colour texture
+                if (!Ok(winchMat)) winchMat = Pin.Scene(TexMat("winch_base.jpg"));   // no lit shader: the flat colour texture
             }
             if (!Ok(ropeMat))
             {
-                try { ropeMat = CustomObjectsStore.PbrMaterial(ResBytes("rope.jpg"), null, ResBytes("rope_metallic.png"), ResBytes("rope_roughness.png")); }   // a steel cable: metallic, fairly smooth
+                try { ropeMat = Pin.Scene(CustomObjectsStore.PbrMaterial(ResBytes("rope.jpg"), null, ResBytes("rope_metallic.png"), ResBytes("rope_roughness.png"))); }   // a steel cable: metallic, fairly smooth
                 catch (Exception e) { Log("rope material: " + e.Message); ropeMat = 0; }
-                if (!Ok(ropeMat)) ropeMat = TexMat("rope.jpg");
+                if (!Ok(ropeMat)) ropeMat = Pin.Scene(TexMat("rope.jpg"));
             }
             Log($"models: body {Ok(bodyMesh)}, drum {Ok(drumMesh)}, rope {Ok(ropeMesh)}, textures {Ok(winchMat)}/{Ok(ropeMat)}");
         }
@@ -249,7 +243,7 @@ internal static unsafe class Winch
         var w = inst.W ??= new WinchState();
         var root = inst.Root!.Transform;
         LoadAssets();
-        w.DrumPivot = Prim(root, 3, new Vector3(0, DrumY, 0), new Vector3(1f, 1f, 1f), Id, Dark, visible: false);
+        w.DrumPivot = Pin.Scene(Prim(root, 3, new Vector3(0, DrumY, 0), new Vector3(1f, 1f, 1f), Id, Dark, visible: false));
         if (Ok(bodyMesh) && Ok(winchMat)) MeshObj(root, bodyMesh, winchMat, new Vector3(0, 0, 0), new Vector3(1, 1, 1));
         if (Ok(drumMesh) && Ok(winchMat)) MeshObj(w.DrumPivot, drumMesh, winchMat, new Vector3(0, 0, 0), new Vector3(1, 1, 1));   // the drum turns while it reels
         w.Built = false;   // the handle and the strap are built by the first Tick (they live in the world, not under the object)
@@ -262,7 +256,7 @@ internal static unsafe class Winch
         Log("build handle+strap #" + inst.Id + ": start");
         w.Dispose0();
         w.Handle = OwnedGameObject.Create("Hank.WinchHandle " + inst.Id);
-        w.HandleTr = w.Handle.Transform;
+        w.HandleTr = Pin.Scene(w.Handle.Transform);
         // a dark wooden handle with black end caps, the rope is tied to its middle
         Prim(w.HandleTr, 2, new Vector3(0, 0, 0), new Vector3(0.042f, 0.17f, 0.042f), CustomObjectsStore.Euler(0, 0, 90), Wood);
         Prim(w.HandleTr, 0, new Vector3(-0.172f, 0, 0), new Vector3(0.03f, 0.05f, 0.05f), Id, Black);
@@ -270,9 +264,9 @@ internal static unsafe class Winch
         LoadAssets();
         Log("build handle+strap #" + inst.Id + ": handle done");
         w.Rope = OwnedGameObject.Create("Hank.WinchStrap " + inst.Id);
-        w.TubeMesh = Tube.Create(w);
+        w.TubeMesh = Pin.Scene(Tube.Create(w));
         Log("build handle+strap #" + inst.Id + ": strap mesh " + (w.TubeMesh != 0));
-        w.Seg[0] = Ok(w.TubeMesh) && Ok(ropeMat) ? MeshObj(w.Rope.Transform, w.TubeMesh, ropeMat, new Vector3(0, 0, 0), new Vector3(1, 1, 1)) : Prim(w.Rope.Transform, 3, new Vector3(0, 0, 0), new Vector3(0.05f, 0.01f, 1f), Id, Strap);
+        w.Seg[0] = Pin.Scene(Ok(w.TubeMesh) && Ok(ropeMat) ? MeshObj(w.Rope.Transform, w.TubeMesh, ropeMat, new Vector3(0, 0, 0), new Vector3(1, 1, 1)) : Prim(w.Rope.Transform, 3, new Vector3(0, 0, 0), new Vector3(0.05f, 0.01f, 1f), Id, Strap));
         w.Built = true; w.RopeInit = false; w.TopInit = false;
         Log("build handle+strap #" + inst.Id + ": done");
     }
@@ -287,7 +281,7 @@ internal static unsafe class Winch
         try
         {
             // read from the model's text: no engine call (a struct-returning call crashed the game)
-            bodyBox ??= CustomObjectsStore.BoxOfLines(ResLines("winch_body.obj")); if (bodyBox == null) return false;
+            bodyBox ??= CustomObjectsStore.BoxOf(Model("winch_body.obj")); if (bodyBox == null) return false;
             box = (float[])bodyBox.Clone();
             return box[3] > 0.01f && box[4] > 0.01f && box[5] > 0.01f;
         }
@@ -333,7 +327,7 @@ internal static unsafe class Winch
     static float lastFrame, diagAt; static int pullOwner = -1; static PadButton padNow;
     // The rider's root object stays at the world origin: the body is the "QuickRigCharacter_Hips" bone, which really moves.
     static nint hipsTr; static float hipsScan; static bool hipsLogged;
-    static bool repPosed, repPoseLogged;
+    static int repOwner = -1; static bool repPoseLogged;   // repOwner: the winch that poses the arms in the replay (only that one gives them back: with two winches, one undid the other's pose every frame)
     internal static bool HipsPos(out Vector3 p)
     {
         p = default;
@@ -348,7 +342,7 @@ internal static unsafe class Winch
                 var root = Unity.Call(Unity.Transform(sp.Rider.Ptr), "get_root");
                 if (root == 0 || Unity.IsNull(root)) return false;
                 foreach (var t in Unity.GetComponentsInChildren(root, Unity.Class("UnityEngine.Transform"), true))
-                    if (!Unity.IsNull(t) && Unity.Name(t) == "QuickRigCharacter_Hips") { hipsTr = t; break; }
+                    if (!Unity.IsNull(t) && Unity.Name(t) == "QuickRigCharacter_Hips") { hipsTr = Pin.Scene(t); break; }
                 if (hipsTr == 0) return false;
                 if (!hipsLogged) { hipsLogged = true; var h = Unity.Position(hipsTr); Log($"rider hips bone found at {h.X:0.0},{h.Y:0.0},{h.Z:0.0}"); }
             }
@@ -389,7 +383,8 @@ internal static unsafe class Winch
         var inRep = global::TimelineFx.TimelineFxMod.InReplayNow; var repShown = false;
         if (inRep)
         {
-            if (w.Mode != 0) Release("replay");
+            // the rope is let go once: the handle's trip back is not played here (the replay shows the recorded one), so it is at rest at once
+            if (w.Mode != 0) { if (holder == inst || w.Mode == 1) Release("replay"); w.Mode = 0; w.Reeled = false; w.DrumRate = 0; }
             if (w.Rec.Count > 0 && HipsPos(out var rh))
             {
                 // the sample taken where the replayed rider is: first only samples where the rider really held the rope (the first ones, taken at the moment of the grab, would show the rope held while the rider just stands there at the start of the clip),
@@ -405,23 +400,22 @@ internal static unsafe class Winch
             }
             if (!repShown) { w.Top = restTop; w.Blend = 0; w.DrumRate = 0; if (Unity.Time - repMissAt > 5f) { repMissAt = Unity.Time; Log($"replay: no recorded sample near the rider (samples {w.Rec.Count}, rider found {HipsPos(out _)})"); } }
             // the arms are posed on the drawn bones (the replay only records the physics): posed again here, and the handle goes to the hands
-            if (repShown && w.Blend > 0.3f && hipsTr != 0 && !Unity.IsNull(hipsTr))
+            if (repShown && w.Blend > 0.3f && hipsTr != 0 && !Unity.IsNull(hipsTr) && (repOwner < 0 || repOwner == inst.Id))
             {
                 var toWr = Norm(new Vector3(w.Lean.X, 0, w.Lean.Z), fwdH); var sideR = Norm(Cross(new Vector3(0, 1, 0), toWr), new Vector3(1, 0, 0));
-                Clothes.Off(hipsTr); Arms.Set(hipsTr, w.Hand, toWr, sideR); Arms.ApplyPending(); repPosed = true;
+                Arms.Set(hipsTr, w.Hand, toWr, sideR); Arms.ApplyPending(); repOwner = inst.Id;
                 var palm = Arms.Palm(w.Hand, w.Top);
                 if (Len(new Vector3(palm.X - w.Top.X, palm.Y - w.Top.Y, palm.Z - w.Top.Z)) < 1.5f) w.Top = palm;
                 if (!repPoseLogged) { repPoseLogged = true; Log("replay: arms posed on the handle"); }
             }
-            else if (repPosed) { Arms.Clear(); Clothes.On(); repPosed = false; }
+            else if (repOwner == inst.Id) { Arms.Clear(); repOwner = -1; }
         }
-        else if (repPosed) { Arms.Clear(); Clothes.On(); repPosed = false; }
+        else if (repOwner == inst.Id) { Arms.Clear(); repOwner = -1; }
         // ---- the rider and the grab
         Vector3 rp = default;
         var haveRider = !global::TimelineFx.TimelineFxMod.InReplayNow && !CustomObjectsStore.Active && HipsPos(out rp);
         if (!haveRider) rp = default;
         var pressed = GrabPressed();
-        if (pressed) Log($"L1/R1 pressed (rider found {haveRider}, mode {w.Mode})");
         var rChest = new Vector3(rp.X, rp.Y + 0.55f, rp.Z);
         if (w.Mode == 1)
         {
@@ -488,7 +482,7 @@ internal static unsafe class Winch
                 if (hd < w.Grab)
                 {
                     if ((padNow & (PadButton.LeftShoulder | PadButton.RightShoulder)) != 0) Hands.TweakOff();   // the game starts its accelerate pose on this very press
-            if (pressed && armedAt < 0) { armedAt = Unity.Time; armMask = 0; }   // L1, R1 or both (pressed within a moment of each other)
+                    if (pressed && armedAt < 0) { armedAt = Unity.Time; armMask = 0; }   // L1, R1 or both (pressed within a moment of each other)
                     if (armedAt >= 0) armMask |= padNow;   // every button seen during that moment counts, even a tap that is already over
                     if (armedAt >= 0 && Unity.Time - armedAt > 0.1f && pullOwner < 0)
                     {
@@ -508,14 +502,13 @@ internal static unsafe class Winch
             if (hintWasHolding && !holdingNow) hintSuppressed = true;   // let go: stays away until the rider leaves the handle
             hintWasHolding = holdingNow;
             if (!near && !holdingNow) hintSuppressed = false;
-            if (GameConsole.IsOpen) GrabHint(false);
+            if (GameConsole.IsOpen) GrabHint(false);   // the game's console is open: the hint would sit on top of it
             else if (holdingNow) { lastNearT = Unity.Time; GrabHint(true, true); }
             else if (armedAt >= 0 || inRep) GrabHint(false);
-            else if (GameConsole.IsOpen) GrabHint(false);   // the game's console is open: the hint would sit on top of it
             else if (near && !hintSuppressed) { lastNearT = Unity.Time; GrabHint(true, false); }
             else if (hintHolding || hintSuppressed || Unity.Time - lastNearT > 0.3f) GrabHint(false);
         }
-        if (Unity.Time - diagAt > 3f)
+        if (Unity.Time - diagAt > 15f)
         {
             diagAt = Unity.Time;
             var hd2 = haveRider ? Len(new Vector3(rp.X - w.Top.X, 0, rp.Z - w.Top.Z)) : -1f;
@@ -544,10 +537,38 @@ internal static unsafe class Winch
             var on = (byte)(vis ? 1 : 0); Unity.Call(w.Handle!.Target, "SetActive", (nint)(&on)); Unity.Call(w.Rope!.Target, "SetActive", (nint)(&on));
         }
         var repHeld = repShown && w.Blend > 0.3f;   // a replayed handle going back to the winch is not held: its strap hangs and is reeled like in the game
-        if (vis) StepRope(w, anchor, top, w.Mode == 1 || repHeld ? 1.0015f : 1.02f, dt);
+        if (w.Mode != 0 || inRep || !vis) w.RopeStill = false;
+        if (vis && (w.Mode != 0 || inRep || !RopeAtRest(w, anchor, top))) StepRope(w, anchor, top, w.Mode == 1 || repHeld ? 1.0015f : 1.02f, dt);
         if (vis && (w.Mode == 1 && w.Blend > 0.3f || repHeld))
             for (var i = 1; i < WinchState.N; i++) { var t = i / (float)WinchState.N; w.P[i] = Lerp(anchor, top, t); w.Prev[i] = w.P[i]; }   // held: the strap is a straight, tight line
     }
+
+    /// <summary>
+    /// True when the strap of an unused winch lies still: its simulation (some 40 rays to the ground and a mesh rebuilt every frame, for each winch) is then skipped. It wakes up when the winch
+    /// or the handle moves, when the rope is taken, or when the ground under it changes (an object put there), looked at twice a second.
+    /// </summary>
+    static bool RopeAtRest(WinchState w, Vector3 a, Vector3 b)
+    {
+        static bool Far(Vector3 p, Vector3 q, float d) => Math.Abs(p.X - q.X) > d || Math.Abs(p.Y - q.Y) > d || Math.Abs(p.Z - q.Z) > d;
+        var now = Unity.Time;
+        if (w.RopeStill && w.RopeInit && !Far(a, w.StillP[0], 0.001f) && !Far(b, w.StillP[WinchState.N], 0.001f) && now >= w.StillAt)
+        {
+            if (now < w.StillCheck) return true;
+            w.StillCheck = now + 0.5f;
+            var same = true;
+            for (var i = 1; i < WinchState.N && same; i++) same = Math.Abs(GroundY(w.P[i]) - w.StillG[i]) < 0.01f;
+            if (same) return true;
+        }
+        var moved = w.RopeStill || !w.RopeInit || now < w.StillAt || Far(a, w.StillP[0], 0.001f) || Far(b, w.StillP[WinchState.N], 0.001f);
+        for (var i = 1; i < WinchState.N && !moved; i++) moved = Far(w.P[i], w.StillP[i], 0.004f);
+        w.RopeStill = false;
+        if (moved) { Array.Copy(w.P, w.StillP, w.P.Length); w.StillP[0] = a; w.StillP[WinchState.N] = b; w.StillAt = now; return false; }
+        if (now - w.StillAt < 1.5f) return false;
+        for (var i = 1; i < WinchState.N; i++) { w.StillG[i] = GroundY(w.P[i]); w.Prev[i] = w.P[i]; }
+        w.RopeStill = true; w.StillCheck = now + 0.5f;
+        return true;
+    }
+    static float GroundY(Vector3 p) => CustomObjectsStore.Ground(new Vector3(p.X, p.Y + 0.8f, p.Z)) is { } g ? g.Y : -99999f;
 
     static void StepRope(WinchState w, Vector3 a, Vector3 b, float slack, float dt)
     {
@@ -592,18 +613,18 @@ internal static unsafe class Winch
     static void StartPull(CustomInstance inst, WinchState w, Vector3 rider)
     {
         if (!Pull.Begin(rider)) { Toast.Show("Winch: could not grab (see the log)", 3f, 3); return; }
-        try { Hands.TweakOff(); Hands.Find(rider, w.Hand); Hands.Limp(rider); Clothes.Off(hipsTr); } catch (Exception e) { Log("hands: " + e.Message); }
+        try { Hands.TweakOff(); Hands.Find(rider, w.Hand); Hands.Limp(rider); } catch (Exception e) { Log("hands: " + e.Message); }
         w.Mode = 1; w.GrabTime = Unity.Time; w.LastDist = 0; w.LastRider = rider; pullOwner = inst.Id; holder = inst;
         Log($"{inst.Label} grabbed: speed {w.Speed:0.0} m/s, pull {w.Pull:0} m/s2, {Pull.BodyCount} bodies held");
     }
     internal static void Release(string why)
     {
-        Pull.Active = false; pullOwner = -1; Hands.Drop(); Hands.Unlimp(true); Arms.Clear(); Clothes.On(); GrabHint(false);
+        Pull.Active = false; pullOwner = -1; Hands.Drop(); Hands.Unlimp(true); Arms.Clear(); GrabHint(false);
         var h = holder; holder = null;
         if (h?.W is { Mode: 1 } w) { w.Mode = 2; w.VY = 0; w.FallT = Unity.Time; w.Reeled = false; }
         Log("let go: " + why);
     }
-    internal static void Remove(CustomInstance inst) { inst.W?.Dispose(); if (holder == inst) { holder = null; Pull.Active = false; pullOwner = -1; MainThread.Run(() => GrabHint(false)); } inst.W = null; }
+    internal static void Remove(CustomInstance inst) { inst.W?.Dispose(); if (repOwner == inst.Id) { Arms.Clear(); repOwner = -1; } if (holder == inst) { holder = null; Pull.Active = false; pullOwner = -1; MainThread.Run(() => GrabHint(false)); } inst.W = null; }
     internal static void Frame()
     {
         // called once per frame (the placed objects are ticked here)
@@ -623,7 +644,7 @@ internal static unsafe class Winch
         {
             GrabHint(false); hintSuppressed = false; hintWasHolding = false; hipsTr = 0; hipsScan = 0; mats.Clear(); bodyMesh = drumMesh = ropeMesh = winchMat = ropeMat = 0;
             Pull.Active = false; pullOwner = -1; holder = null; armedAt = -1;
-            Hands.SceneReset(); Arms.Clear(); Clothes.SceneReset(); Pull.SceneReset();
+            Hands.SceneReset(); Arms.Clear(); repOwner = -1; Pull.SceneReset();
         }
         catch (Exception e) { Log("scene reset: " + e.Message); }
     }
@@ -647,143 +668,6 @@ internal static unsafe class Winch
     /// The rider's hands: the ragdoll parts named like a hand are found once at the grab (the names go to the log), then each physics step a spring force
     /// (the engine's xfrc_applied on the hand's body) pulls the chosen hand, or both, to the grip point on the handle, so the arm reaches up to it.
     /// </summary>
-    /// <summary>The clothes are a cloth simulation that does not follow bones posed by hand (the sleeves stayed where the arm was): it is switched off while the arms are posed, so the clothes are skinned to the bones and follow them.</summary>
-    internal static class Clothes
-    {
-        static readonly List<(nint C, bool Was)> list = new(); static readonly List<(nint C, bool Was)> mgr = new(); static bool off; const bool FreezeCloth = false;
-        public static void Off(nint hips)
-        {
-            if (off || hips == 0) return;
-            try
-            {
-                var root = Unity.Call(hips, "get_root"); if (root == 0 || Unity.IsNull(root)) return;
-                nint[] cloths = Array.Empty<nint>();
-                try { cloths = Unity.GetComponentsInChildren(root, Unity.Class("UnityEngine.Cloth"), true); } catch (Exception ce) { Log("clothes: no Cloth component in this game (" + ce.Message + "): the clothes are skinned meshes or bones"); }
-                try
-                {
-                    var names = new List<string>();
-                    void Walk(nint t, int d)
-                    {
-                        if (names.Count >= 60 || d > 14) return;
-                        var n = Unity.Name(t); var l = n.ToLowerInvariant();
-                        if (l.Contains("sleeve") || l.Contains("cloth") || l.Contains("jacket") || l.Contains("coat") || l.Contains("hood") || l.Contains("shirt") || l.Contains("cape") || l.Contains("pants") || l.Contains("glove") || l.Contains("scarf")) names.Add(n);
-                        var cnt = Unity.Call<int>(t, "get_childCount");
-                        for (var i = 0; i < cnt; i++) Walk(Unity.Call(t, "GetChild", (nint)(&i)), d + 1);
-                    }
-                    Walk(Unity.Transform(root), 0);
-                    Log("clothes: clothing-like objects under the rider: " + (names.Count == 0 ? "none by name" : string.Join(", ", names)));
-                }
-                catch (Exception we) { Log("clothes walk: " + we.Message); }
-                foreach (var c in cloths)
-                {
-                    if (c == 0 || Unity.IsNull(c)) continue;
-                    var en = Unity.Call<byte>(c, "get_enabled") != 0; list.Add((c, en));
-                    if (en) { byte z = 0; Unity.Call(c, "set_enabled", (nint)(&z)); }
-                }
-                try   // the game's own cloth system can be frozen while the arms are posed, but its meshes are in world space: they then stay behind when the rider moves (tested), so it is off
-                {
-                    if (!FreezeCloth) throw new OperationCanceledException();
-                    foreach (var cm in Jibbers.Interop.Game.ClothManager.Live())
-                    {
-                        if (cm.IsNull) continue;
-                        var en = Unity.Call<byte>(cm.Ptr, "get_enabled") != 0; mgr.Add((cm.Ptr, en));
-                        if (en) { byte z = 0; Unity.Call(cm.Ptr, "set_enabled", (nint)(&z)); }
-                    }
-                    Log($"clothes: game cloth system frozen ({mgr.Count} manager(s))");
-                }
-                catch (OperationCanceledException) { }
-                catch (Exception me) { Log("clothes: could not freeze the game's cloth: " + me.Message); }
-                off = true; Log($"clothes: {list.Count} cloth simulation(s) off while the arms are posed: " + string.Join(", ", list.Select(x => { try { return Unity.Name(Unity.Call(x.C, "get_gameObject")); } catch { return "?"; } })));
-                try
-                {
-                    var smrs = Unity.GetComponentsInChildren(root, Unity.Class("UnityEngine.SkinnedMeshRenderer"), true);
-                    Log($"clothes: {smrs.Length} skinned mesh(es) on the rider: " + string.Join(", ", smrs.Take(40).Select(x => { try { var go = Unity.Call(x, "get_gameObject"); var rb = ""; try { var r = Unity.Call(x, "get_rootBone"); if (r != 0 && !Unity.IsNull(r)) rb = " root=" + Unity.Name(r); } catch { }
-                        var par = ""; try { var pt = Unity.Call(Unity.Transform(go), "get_parent"); if (pt != 0 && !Unity.IsNull(pt)) par = " in " + Unity.Name(pt); } catch { }
-                        return Unity.Name(go) + par + rb + (Unity.Call<byte>(x, "get_enabled") != 0 ? "" : "(off)"); } catch { return "?"; } })));
-                }
-                catch (Exception e2) { Log("clothes diag: " + e2.Message); }
-            }
-            catch (Exception e) { off = true; Log("clothes: " + e.Message); }
-        }
-        /// <summary>The game may switch a cloth simulation back on (an outfit change, a respawn): it is kept off while the arms are posed.</summary>
-        public static void SceneReset() { list.Clear(); mgr.Clear(); off = false; cmgr = 0; armIdx = null; }
-        static nint cmgr; static List<int>? armIdx; static int followLogs; static bool tupleBad, tupleLogged;
-        /// <summary>The game's cloth sim reads the positions and rotations of the body transforms (lists of the cloth manager) that its physics step copied: the arms posed by hand after that are not in them,
-        /// so the sleeves stayed behind. Each frame, after the arms are posed, the entries of the arm bones are written again with where the bones really are.</summary>
-        const bool FollowCloth = false;   // the log shows the cloth's lists hold the colliders' local shapes (static values), not bone positions: writing world positions there is wrong, so it is off
-        public static unsafe void Follow()
-        {
-            if (!FollowCloth) return;
-            try
-            {
-                if (cmgr == 0 || Unity.IsNull(cmgr)) { cmgr = 0; armIdx = null; foreach (var m in Jibbers.Interop.Game.ClothManager.Live()) if (!m.IsNull) { cmgr = m.Ptr; break; } }
-                if (cmgr == 0) return;
-                var cm = new Jibbers.Interop.Game.ClothManager(cmgr);
-                var bodies = cm.wrf; var qa = cm.wrh; var ra = cm.wrj; if (bodies == 0 || qa == 0 || ra == 0) return;
-                var n = Unity.Call<int>(bodies, "get_Count"); int nq = Il2Cpp.ArrayLength(qa), nr = Il2Cpp.ArrayLength(ra);
-                if (armIdx == null)
-                {
-                    armIdx = new(); var names = new List<string>();
-                    for (var i = 0; i < n; i++)
-                    {
-                        var ii = i; var t = Unity.Call(bodies, "get_Item", (nint)(&ii)); if (t == 0 || Unity.IsNull(t)) continue;
-                        // the entries are all called "Geom": what they belong to is their parent bone (QuickRigCharacter_LeftArm ...)
-                        var par = Unity.Call(t, "get_parent"); var pn = par != 0 && !Unity.IsNull(par) ? Unity.Name(par) : "";
-                        var nm = Unity.Name(t) + (pn.Length > 0 ? "<" + pn.Replace("QuickRigCharacter_", "") : "");
-                        if (names.Count < 70) names.Add(i + ":" + nm);
-                        var l = pn.ToLowerInvariant(); if (l.Contains("arm") || l.Contains("hand") || l.Contains("shoulder") || l.Contains("clavicle")) armIdx.Add(i);
-                    }
-                    Log($"clothes: the cloth reads {n} body transforms ({nq} positions, {nr} rotations, tuples {Il2Cpp.ArrayLength(cm.wrn)}/{Il2Cpp.ArrayLength(cm.wro)}); arm entries {armIdx.Count}; " + string.Join(", ", names));
-                    followLogs = 0;
-                }
-                var pp = (Vector3*)Il2Cpp.ArrayData(qa); var rr = (Quaternion*)Il2Cpp.ArrayData(ra);
-                foreach (var i0 in armIdx)
-                {
-                    if (i0 >= nq || i0 >= nr) continue;
-                    var ii = i0; var t = Unity.Call(bodies, "get_Item", (nint)(&ii)); if (t == 0 || Unity.IsNull(t)) continue;
-                    var wp = Unity.Position(t); var wq = Unity.Call<Quaternion>(t, "get_rotation");
-                    var old = pp[i0]; var d = MathF.Sqrt((old.X - wp.X) * (old.X - wp.X) + (old.Y - wp.Y) * (old.Y - wp.Y) + (old.Z - wp.Z) * (old.Z - wp.Z));
-                    if (followLogs < 8) { followLogs++; Log($"clothes: body {i0} ({Unity.Name(t)}): cloth has {old.X:0.00},{old.Y:0.00},{old.Z:0.00}, bone is at {wp.X:0.00},{wp.Y:0.00},{wp.Z:0.00} (off by {d:0.000} m){(d < 1.5f ? ", written" : ", not written: not the same coordinates")}"); }
-                    if (d < 1.5f) { pp[i0] = wp; rr[i0] = wq; }
-                }
-                // the same for the (transform, position, rotation) list of the cloth (the bodies of the last step): entries 40 bytes apart, checked by the name of the transform they hold
-                var tv = cm.wrn; var nt = Il2Cpp.ArrayLength(tv);
-                if (nt > 0 && !tupleBad)
-                {
-                    var bp = Il2Cpp.ArrayData(tv); const int stride = 40; var names = new List<string>();
-                    for (var k = 0; k < nt; k++)
-                    {
-                        var tp = *(nint*)(bp + k * stride);
-                        if (tp == 0) continue;
-                        if (Unity.IsNull(tp) || Unity.Name(tp) != "Geom") { if (k < 2) { tupleBad = true; Log($"clothes: the cloth's body list is not laid out as expected (entry {k}), left alone"); } break; }
-                        var par = Unity.Call(tp, "get_parent"); var pn = par != 0 && !Unity.IsNull(par) ? Unity.Name(par) : ""; var l = pn.ToLowerInvariant();
-                        if (!tupleLogged && names.Count < 24) names.Add(k + ":" + pn.Replace("QuickRigCharacter_", ""));
-                        if (l.Contains("arm") || l.Contains("hand") || l.Contains("shoulder") || l.Contains("clavicle"))
-                        { *(Vector3*)(bp + k * stride + 8) = Unity.Position(tp); *(Quaternion*)(bp + k * stride + 20) = Unity.Call<Quaternion>(tp, "get_rotation"); }
-                    }
-                    if (!tupleLogged && names.Count > 0) { tupleLogged = true; Log("clothes: body list of the cloth: " + string.Join(", ", names)); }
-                }
-            }
-            catch (Exception e) { if (followLogs < 3) { followLogs++; Log("clothes follow: " + e.Message); } }
-        }
-        public static void Keep()
-        {
-            if (!off) return;
-            foreach (var (c, _) in list) { try { if (!Unity.IsNull(c) && Unity.Call<byte>(c, "get_enabled") != 0) { byte z = 0; Unity.Call(c, "set_enabled", (nint)(&z)); } } catch { } }
-            foreach (var (c, _) in mgr) { try { if (!Unity.IsNull(c) && Unity.Call<byte>(c, "get_enabled") != 0) { byte z = 0; Unity.Call(c, "set_enabled", (nint)(&z)); } } catch { } }
-        }
-        public static void On()
-        {
-            if (!off) return; off = false;
-            foreach (var (c, was) in list) { try { if (was && !Unity.IsNull(c)) { byte o = 1; Unity.Call(c, "set_enabled", (nint)(&o)); } } catch { } }
-            list.Clear();
-            foreach (var (c, was) in mgr) { try { if (was && !Unity.IsNull(c)) { byte o = 1; Unity.Call(c, "set_enabled", (nint)(&o)); } } catch { } }
-            armIdx = null; tupleLogged = false;
-            if (mgr.Count > 0) Log("clothes: game cloth system running again");
-            mgr.Clear();
-        }
-    }
-
     internal static class Hands
     {
         static readonly RawClassRef Data = new("Mujoco.Runtime.dll", "Mujoco", "MujocoLib/mjData_");
@@ -792,7 +676,7 @@ internal static unsafe class Winch
         static Vector3[] target = new Vector3[2]; static bool[] used = new bool[2]; static Vector3[] prev = new Vector3[2]; static bool[] havePrev = new bool[2];
         static bool namesLogged; static bool clear; static readonly List<int> touched = new();
         public static int Count => found.Count;
-        public static void SceneReset() { found.Clear(); accel.Clear(); Array.Clear(used); Array.Clear(havePrev); sided = false; clear = false; touched.Clear(); }
+        public static void SceneReset() { found.Clear(); accel.Clear(); limp.Clear(); Array.Clear(used); Array.Clear(havePrev); sided = false; clear = false; touched.Clear(); }
         public static void Find(Vector3 rider, int mode)
         {
             found.Clear(); Array.Clear(used); Array.Clear(havePrev);
@@ -810,7 +694,7 @@ internal static unsafe class Winch
             }
             if (!namesLogged) { namesLogged = true; Log("ragdoll parts near the rider: " + string.Join(", ", all)); }
             // the two nearest hands; the right one is the one on the rider's right (it faces the winch: set at the first Aim)
-            foreach (var h in hands.OrderBy(h => h.D).Take(2)) found.Add((h.Tr, h.Body, false));
+            foreach (var h in hands.OrderBy(h => h.D).Take(2)) found.Add((Pin.Scene(h.Tr), h.Body, false));
             Log($"hands found: {found.Count} ({string.Join(", ", found.Select(f => Unity.Name(f.Tr) + " body " + f.Body))})");
         }
         // The arms and shoulders go ragdoll while the handle is held: the game drives every limb with motors towards its animation, so the
@@ -837,17 +721,17 @@ internal static unsafe class Winch
                     if (Len(new Vector3(at0.X - rider.X, at0.Y - rider.Y, at0.Z - rider.Z)) <= 2.5f)
                     {
                         var ir = part.intentResponse;
-                        if (!ir.IsNull && !accel.Any(a => a.Ptr == ir.Ptr)) { accel.Add((ir.Ptr, ir.accelerating, 0f)); ir.accelerating = 0f; }
+                        if (!ir.IsNull && !accel.Any(a => a.Ptr == ir.Ptr)) { accel.Add((Pin.Scene(ir.Ptr), ir.accelerating, 0f)); ir.accelerating = 0f; }
                     }
                 }
                 catch (Exception e) { Log("accelerating pose: " + e.Message); }
                 var name = Unity.Name(part.Ptr).ToLowerInvariant();
-                var leg = false; if (!name.Contains("arm") && !name.Contains("shoulder")) continue;   // legs are left alone (they made the rider limp and did not stop the push animation)
+                if (!name.Contains("arm") && !name.Contains("shoulder")) continue;   // legs are left alone (they made the rider limp and did not stop the push animation)
                 var k = 1f;   // the arms keep their strength now: they are posed forward (Arms.Pose) and the motors carry them there
                 var at = Unity.Position(part.Ptr); if (Len(new Vector3(at.X - rider.X, at.Y - rider.Y, at.Z - rider.Z)) > 2.5f) continue;
                 try
                 {
-                    limp.Add((part, part.extensionStrengths, part.abductionStrengths, part.twistStrengths, part.minExtensionDriveT, part.minAbductionDriveT, part.minTwistDriveT));
+                    Pin.Scene(part.Ptr); limp.Add((part, part.extensionStrengths, part.abductionStrengths, part.twistStrengths, part.minExtensionDriveT, part.minAbductionDriveT, part.minTwistDriveT));
                     part.extensionStrengths = new Vector2(part.extensionStrengths.X * k, part.extensionStrengths.Y * k); part.abductionStrengths = new Vector2(part.abductionStrengths.X * k, part.abductionStrengths.Y * k); part.twistStrengths = new Vector2(part.twistStrengths.X * k, part.twistStrengths.Y * k);
                     part.minExtensionDriveT *= k; part.minAbductionDriveT *= k; part.minTwistDriveT *= k;
                     names.Add(Unity.Name(part.Ptr));
@@ -867,7 +751,7 @@ internal static unsafe class Winch
             {
                 var u = Jibbers.Interop.Game.Tweak.Intent(true); var l = Jibbers.Interop.Game.Tweak.Intent(false);
                 if (u.IsNull || l.IsNull) return;
-                tw = (u.Ptr, u.accelerating, l.Ptr, l.accelerating); u.accelerating = 0f; l.accelerating = 0f;
+                tw = (Pin.Keep(u.Ptr), u.accelerating, Pin.Keep(l.Ptr), l.accelerating); u.accelerating = 0f; l.accelerating = 0f;
                 Log($"accelerate pose off in the game tweak (was {tw.Value.UV:0.##} upper, {tw.Value.LV:0.##} lower)");
             }
             catch (Exception e) { Log("tweak: " + e.Message); tw = null; }
@@ -992,7 +876,7 @@ internal static unsafe class Winch
                 if (Unity.IsNull(t)) continue; var n = Unity.Name(t);
                 var right = n == "QuickRigCharacter_RightArm"; if (!right && n != "QuickRigCharacter_LeftArm") continue;
                 var side = right ? "Right" : "Left"; var fo = Child(t, "QuickRigCharacter_" + side + "ForeArm"); if (fo == 0) continue; var ha = Child(fo, "QuickRigCharacter_" + side + "Hand"); if (ha == 0) continue;
-                sets.Add((t, fo, ha, right));
+                sets.Add((Pin.Scene(t), Pin.Scene(fo), Pin.Scene(ha), right));
             }
             if (!logged || sets.Count > 0) { logged = true; Log($"arm bones found: {sets.Count} arm(s) ({sets.Count(x => x.Right)} right, {sets.Count(x => !x.Right)} left)"); }
             return sets.Count > 0;
@@ -1014,7 +898,7 @@ internal static unsafe class Winch
         static bool pending; static nint pHips; static int pMode; static Vector3 pToW, pSide; static bool hooked;
         public static void Set(nint hips, int mode, Vector3 toW, Vector3 side) { pending = true; pHips = hips; pMode = mode; pToW = toW; pSide = side; Hook(); }
         public static void Clear() => pending = false;
-        public static void ApplyPending() { if (pending) { Pose(pHips, pMode, pToW, pSide, default); Clothes.Keep(); Clothes.Follow(); } }
+        public static void ApplyPending() { if (pending) { Pose(pHips, pMode, pToW, pSide, default); } }
         /// <summary>The game writes the bones from its ragdoll in its own update: the pose is applied again right after it, so it is the one that gets drawn.</summary>
         static void Hook()
         {

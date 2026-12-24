@@ -273,6 +273,7 @@ public sealed class RickBackflipMod : HankModPack.PackPart
 
     // ---------------------------------------------------------------- Chaque frame (thread principal)
 
+    string lastError = ""; long lastErrorAt;
     void Frame()
     {
         try
@@ -311,7 +312,8 @@ public sealed class RickBackflipMod : HankModPack.PackPart
         }
         catch (Exception e)
         {
-            Log("Overlay error: " + e.Message);
+            var now0 = Environment.TickCount64;
+            if (e.Message != lastError || now0 - lastErrorAt > 10_000) { lastError = e.Message; lastErrorAt = now0; Log("Overlay error: " + e.Message); }   // the same error every frame filled the log
             StopOverlay();
         }
     }
